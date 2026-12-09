@@ -1,7 +1,10 @@
 """システムトレイ常駐。右クリックからセットの切り替えと終了ができる。"""
-from PySide6.QtGui import QAction
+import os
+
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QStyle, QSystemTrayIcon
 
+from config import resource_path
 from i18n import t
 
 
@@ -9,7 +12,11 @@ class Tray(QSystemTrayIcon):
     def __init__(self, window, parent=None):
         super().__init__(parent)
         self.window = window
-        self.setIcon(QApplication.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
+        icon_file = resource_path("assets", "icon.png")
+        if os.path.exists(icon_file):
+            self.setIcon(QIcon(icon_file))
+        else:
+            self.setIcon(QApplication.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
         self.setToolTip("AudioHub")
 
         self.menu = QMenu()

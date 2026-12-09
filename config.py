@@ -7,6 +7,12 @@ from dataclasses import asdict, dataclass, fields
 APP_DIR_NAME = "AudioHub"
 
 
+def resource_path(*parts: str) -> str:
+    """同梱ファイル（assets など）のパス。PyInstaller で固めた場合も見つかるようにする。"""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, *parts)
+
+
 def data_dir() -> str:
     """設定と索引（SQLite）を置くフォルダ。環境変数 AUDIOHUB_DATA_DIR で上書きできる。"""
     base = os.environ.get("AUDIOHUB_DATA_DIR")

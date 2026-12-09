@@ -7,6 +7,7 @@ import os
 import sys
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow,
                                QMessageBox, QPushButton, QScrollArea, QSlider, QSpinBox, QTabWidget,
@@ -16,7 +17,7 @@ import routing
 from app_version import __version__
 from audio_backend import create_backend
 from audio_backend.base import BackendError, Unsupported
-from config import Config, data_dir
+from config import Config, data_dir, resource_path
 from db import Database
 from dsp_engine import BAND_FREQS, auto_preamp, make_bands
 from i18n import set_language, t
@@ -53,6 +54,7 @@ class MainWindow(QMainWindow):
         self.devices = []
         self.quitting = False
         self.setWindowTitle("AudioHub")
+        self.setWindowIcon(QIcon(resource_path("assets", "icon.png")))
         self.resize(820, 680)
 
         self.tabs = QTabWidget()
@@ -104,7 +106,7 @@ class MainWindow(QMainWindow):
     def refresh_devices(self):
         try:
             self.devices = self.backend.list_outputs()
-        except BackendError as e:
+        except Exception as e:  # 音声機器の状態に依存するため、落とさずに理由を表示する
             self.devices = []
             self.notify(str(e))
         for d in self.devices:
@@ -547,6 +549,7 @@ class SettingsTab(QWidget):
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("AudioHub")
+    app.setWindowIcon(QIcon(resource_path("assets", "icon.png")))
     app.setQuitOnLastWindowClosed(False)  # トレイ常駐のため、ウィンドウを閉じても終了しない
 
     if notify_running_instance():

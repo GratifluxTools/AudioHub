@@ -66,8 +66,13 @@ jobs:
           echo "__version__ = \"$VERSION\"" > app_version.py
           sed -i -E "s/^version = .*/version = \"$VERSION\"/" pyproject.toml
 
-      - name: ビルド（PyInstaller・フォルダ形式）
-        run: pyinstaller --noconfirm --windowed --name AudioHub main.py
+      - name: ビルド（PyInstaller・Windows・アイコン付き）
+        if: matrix.target == 'windows'
+        run: pyinstaller --noconfirm --windowed --name AudioHub --icon assets/icon.ico --add-data "assets;assets" main.py
+
+      - name: ビルド（PyInstaller・Linux）
+        if: matrix.target == 'linux'
+        run: pyinstaller --noconfirm --windowed --name AudioHub --add-data "assets:assets" main.py
 
       - name: パッケージ化（Windows）
         if: matrix.target == 'windows'

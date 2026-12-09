@@ -43,9 +43,16 @@ Linux で EQ を使う場合：EQ を適用すると `~/.config/pipewire/pipewir
 設定と索引（SQLite）の保存先は次のとおりです。
 
 - Windows：`%APPDATA%\AudioHub`
+
+Windows で既定の再生デバイスが無い場合（オーディオ機器の未接続・無効化）は、起動時に理由を画面下部に表示し、接続中のデバイス一覧だけを出します。
 - Linux：`~/.config/audiohub`
 
 環境変数 `AUDIOHUB_DATA_DIR` で場所を変えられます。
+
+## アイコン
+
+`assets/icon.png`（512px）と `assets/icon.ico` は `tools/make_icon.py` で生成します。
+デザインを変えたい時はこのスクリプトを編集して `python tools/make_icon.py` を実行してください（PySide6 と Pillow が必要です）。
 
 ## テスト
 
@@ -69,13 +76,14 @@ python -m pytest tests -q
 - **バランス（L/R）**：保存項目はありますが、適用はしていません。
 - **31 バンド EQ・パラメトリック EQ の画面**：データ構造は対応済みですが、画面からの編集は 10 バンドのみです。
 - **入力（マイク）管理・ノイズ抑制・アプリ別ミキサー・グローバルホットキー・自動切替ルール**：未実装です（設計書の Phase 4）。
-- **アイコン**：`assets/` は未作成です。
 
 ## 構成
 
 ```
 AudioHub/
 ├── .github/workflows/build.yml   # テスト・ビルド・Release 添付
+├── assets/                       # アイコン（icon.png / icon.ico）
+├── tools/make_icon.py            # アイコン生成
 ├── audio_backend/                # OS別のオーディオ制御
 │   ├── base.py                   # 共通インターフェース・MemoryBackend（テスト用）
 │   ├── linux_pulse.py            # pactl（PulseAudio / PipeWire-pulse）

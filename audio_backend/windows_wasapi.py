@@ -1,10 +1,12 @@
 """Windows の Core Audio（WASAPI・pycaw 経由）。
-現時点で対応しているのは「既定の出力の音量・ミュート」と「デバイス一覧」。
+現時点で対応しているのは「デバイス一覧」と「既定の出力の音量・ミュート」。
 既定デバイスの切り替え・複数台同時出力・EQ は未対応（README の制限事項を参照）。
 pycaw の細かい挙動は実機での確認が必要。"""
 from ctypes import POINTER, cast
 
 from audio_backend.base import AudioBackend, BackendError, OutputDevice, Unsupported, clamp01
+
+NO_DEFAULT_HINT = "既定の出力デバイスが見つかりません。サウンドの設定でスピーカーを有効にしてください。"
 
 
 def _pycaw():
@@ -25,25 +27,40 @@ def _guess_connection(name: str) -> str:
 class WindowsBackend(AudioBackend):
     name = "wasapi"
 
-    def _default_endpoint(self):
-        from comtypes import CLSCTX_ALL
-        AudioUtilities, IAudioEndpointVolume = _pycaw()
-        speakers = AudioUtilities.GetSpeakers()
-        interface = speakers.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        return cast(interface, POINTER(IAudioEndpointVolume))
+    def _speakers(self):
+        """既定の出力デバイス。無い場合（COMError: Element not found）は BackendError にする。"""
+        AudioUtilities, _ = _pycaw()
+        try:
+            return AudioUtilities.GetSpeakers()
+        except Exception as e:
+            raise BackendError(NO_DEFAULT_HINT) from e
 
     def _default_id(self) -> str:
-        AudioUtilities, _ = _pycaw()
-        return AudioUtilities.GetSpeakers().GetId()
+        return self._speakers().GetId()
+
+    def _endpoint(self):
+        from comtypes import CLSCTX_ALL
+        _, IAudioEndpointVolume = _pycaw()
+        interface = self._speakers().Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        return cast(interface, POINTER(IAudioEndpointVolume))
 
     def list_outputs(self):
         AudioUtilities, _ = _pycaw()
-        default_id = self._default_id()
-        endpoint = self._default_endpoint()
-        level = float(endpoint.GetMasterVolumeLevelScalar())
-        muted = bool(endpoint.GetMute())
+        # 既定の出力が無くても、接続中のデバイス一覧は表示できるようにする
+        try:
+            default_id = self._default_id()
+            endpoint = self._endpoint()
+            level = float(endpoint.GetMasterVolumeLevelScalar())
+            muted = bool(endpoint.GetMute())
+        except Exception:
+            default_id, level, muted = None, 1.0, False
+        try:
+            devices = AudioUtilities.GetAllDevices()
+        except Exception as e:
+            raise BackendError(f"出力デバイスの一覧を取得できません: {e}") from e
+
         result = []
-        for d in AudioUtilities.GetAllDevices():
+        for d in devices:
             # state の表記は pycaw のバージョンで異なるため、文字列に "active" を含むかで判定する
             if "active" not in str(getattr(d, "state", "active")).lower():
                 continue
@@ -61,9 +78,9 @@ class WindowsBackend(AudioBackend):
     def set_volume(self, device_id, volume):
         if device_id != self._default_id():
             raise Unsupported("Windows では既定の出力だけ音量を変えられます。")
-        self._default_endpoint().SetMasterVolumeLevelScalar(clamp01(volume), None)
+        self._endpoint().SetMasterVolumeLevelScalar(clamp01(volume), None)
 
     def set_mute(self, device_id, muted):
         if device_id != self._default_id():
             raise Unsupported("Windows では既定の出力だけミュートを切り替えられます。")
-        self._default_endpoint().SetMute(1 if muted else 0, None)
+        self._endpoint().SetMute(1 if muted else 0, None)
