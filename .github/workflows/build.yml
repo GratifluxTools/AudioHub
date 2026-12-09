@@ -1,0 +1,94 @@
+name: Build
+
+# 手動実行、または Release が公開された時のみ動く
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 依存関係とテスト
+        run: |
+          pip install -r requirements.txt pytest
+          python -m pytest tests -q
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022,     target: windows, arch: x64,   artifact: AudioHub-windows-x64 }
+          - { os: ubuntu-24.04,     target: linux,   arch: x64,   artifact: AudioHub-linux-x64 }
+          - { os: ubuntu-24.04-arm, target: linux,   arch: arm64, artifact: AudioHub-linux-arm64 }
+    name: build (${{ matrix.artifact }})
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Linux 実行時ライブラリ（Qt 用）
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libxkbcommon0 libxcb-cursor0 libdbus-1-3 libgl1 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0
+
+      - name: 依存関係のインストール
+        run: |
+          pip install -r requirements.txt pyinstaller
+
+      - name: バージョンを埋め込む（Release 時はタグから）
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="${TAG#v}"
+          echo "__version__ = \"$VERSION\"" > app_version.py
+          sed -i -E "s/^version = .*/version = \"$VERSION\"/" pyproject.toml
+
+      - name: ビルド（PyInstaller・フォルダ形式）
+        run: pyinstaller --noconfirm --windowed --name AudioHub main.py
+
+      - name: パッケージ化（Windows）
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: Compress-Archive -Path "dist/AudioHub/*" -DestinationPath "${{ matrix.artifact }}.zip"
+
+      - name: パッケージ化（Linux）
+        if: matrix.target == 'linux'
+        run: |
+          cd dist
+          zip -r "$GITHUB_WORKSPACE/${{ matrix.artifact }}.zip" AudioHub
+
+      - name: Actions の成果物として保存
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}.zip
+
+      - name: Release に添付（Release 公開時のみ）
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: ${{ matrix.artifact }}.zip
