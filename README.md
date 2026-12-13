@@ -1,81 +1,91 @@
 # AudioHub
 
-OS 標準のオーディオ基盤（Windows: WASAPI / Linux: PipeWire・PulseAudio）を使い、
-**出力デバイスの音量管理・出力セット（複数台同時出力）・EQ** を一か所で行うデスクトップアプリです。
-ウィンドウを閉じてもトレイに常駐し、設定を維持します。
+OS の音声基盤（Windows: WASAPI / Linux: PipeWire・PulseAudio）を使い、**出力の音量・バランス・同時出力・EQ、マイクの入力処理とモニター、アプリ別ミキサー、自動切替、ホットキー** を一か所で管理するデスクトップアプリです。ウィンドウを閉じてもトレイに常駐し、設定を保持します。
 
-設計の詳細は `docs/audiohub_markdown.md`（企画書・詳細設計書）を参照してください。ファイル構成は [FileHub](https://github.com/GratifluxTools/FileHub) に合わせています。
+設計の詳細は `docs/audiohub_markdown.md` を参照してください。構成は [FileHub](https://github.com/GratifluxTools/FileHub) に合わせています。
 
-## 対応環境
+## 対応状況
 
-| OS | 音声基盤 | 出力の一覧・音量・ミュート | 既定の出力の切替 | 複数台同時出力 | EQ |
-|---|---|---|---|---|---|
-| Linux（PipeWire） | `pw-cli` を検出 | ○ | ○ | ○（module-combine-sink） | ○（設定ファイル書き出し） |
-| Linux（PulseAudio） | `pactl` | ○ | ○ | ○ | 未対応 |
-| Windows 10 / 11 | WASAPI（pycaw） | 既定の出力のみ | 未対応 | 未対応 | 未対応 |
+| 機能 | Linux（PipeWire） | Linux（PulseAudio） | Windows |
+|---|:-:|:-:|:-:|
+| 出力の一覧・音量・ミュート | ○ | ○ | ○（既定の出力のみ） |
+| バランス（L/R） | ○ | ○ | 未対応 |
+| 既定の出力の切替 | ○ | ○ | 未対応 |
+| 出力セット（複数台同時出力・遅延補正） | ○ | ○ | 未対応 |
+| EQ（10/31バンド・パラメトリック） | ○（設定ファイル） | 未対応 | 未対応 |
+| 入力（マイク）のモニター | ○ | ○ | 未対応 |
+| 入力の処理（ゲイン・ハイパス・ノイズ抑制・EQ） | ○ | 未対応 | 未対応 |
+| アプリ別ミキサー | ○ | ○ | 未対応 |
+| 自動切替・ホットキー | ○ | ○ | ○（ホットキーは pynput） |
 
-Raspberry Pi（arm64）は Linux 版と同じ手順で動きます（ビルドは `AudioHub-linux-arm64`）。
+## 使い方
 
-## 主な機能
+### 出力セット
+「セット」タブで、出力の組み合わせを保存します。
+- 出力ごとに **音量・バランス（L/R）・遅延補正（ms）・ミュート** を設定できます。
+- 複数台を選ぶと、仮想の出力（`audiohub_set`）から各機器へ同時に送ります。遅れている機器に合わせて、速い機器の遅延を自動で揃えます。
+- Bluetooth は **1セットにつき1台まで**（2台目は保存時に警告します）。
 
-- **出力**：デバイス一覧、音量、ミュート、既定の出力への切替、カスタム名（例：「リビングスピーカー」）の付与
-- **セット**：複数のデバイスと音量・ミュート・遅延補正の組み合わせを保存し、ワンクリックで切替
-  - Bluetooth は **1セットにつき 1 台まで**（2台目を入れようとすると警告して保存しません）
-  - 有線は台数制限なし
-  - 複数台を選ぶと、結合シンク（`audiohub_set`）を作って同時出力します
-- **EQ**：10 バンドのグラフィック EQ、標準プリセット（Flat / Bass Boost / Vocal / Movie / Gaming / Late Night）、ユーザー作成プリセット、プリアンプ（最大ブーストの分だけ自動で下げ、音割れを防ぎます）
-- **トレイ常駐**：閉じるとトレイに残ります（設定で変更可）。トレイのメニューからセットを切り替えられます
-- **多重起動の防止**：二つ目を起動すると、既存のウィンドウを前面に出します
-- **バックアップ**：セット・プリセット・デバイス名を JSON で書き出し／読み込み
-- **言語**：日本語 / English（再起動後に反映）
-- **更新確認**：GitHub Releases の最新版を確認します（ダウンロードはブラウザで行います）
+### 入力（マイク）
+「入力」タブで入力セットを作ります。
+- **モニター先**：マイクの音を選んだ出力へ流します（配信者が自分の声を聞く、など）。遅延（バッファ）も変えられます。
+- **処理を使う**：ゲイン、ハイパスフィルタ（Hz）、ノイズ抑制（RNNoise）、EQ プリセットを適用し、処理後の音を仮想マイク（`audiohub_in_<番号>_output`）として出します。アプリの入力でこれを選ぶと、処理後の音を使えます。
+- 処理を適用すると **PipeWire を再起動** します（すべての音が一時的に途切れます。確認ダイアログが出ます）。
 
-## 使い方（開発・実行）
+ノイズ抑制には、librnnoise の LADSPA プラグイン（`librnnoise_ladspa.so`）が必要です。入力タブに、見つかったかどうかが表示されます。
+
+### EQ
+「EQ」タブで、10バンド・31バンドのグラフィック EQ、またはパラメトリック EQ（周波数・ゲイン・Q を行ごとに設定）を選べます。モードを切り替えても、それまでの設定は変換して引き継がれます。
+
+### ミキサー
+アプリごとに音量・ミュート・出力先を変えられます（Linux）。
+
+### 自動化
+- **自動切替**：「あるデバイスが接続された（切断された）時、セット（出力・入力）を適用する」ルールを作れます。処理付きの入力は再起動を伴うため、自動では適用しません。
+- **ホットキー**：キーの組み合わせに、出力セットの適用・マイクのミュート切替・出力のミュート切替を割り当てます。pynput が必要です（`pip install pynput`）。Linux では X11 の環境で動きます。
+
+### 起動時の復元
+設定で有効にすると、前回適用していた出力セットと入力（処理なしのもの）を、起動時に再適用します。
+
+## Linux のセットアップ
+
+音声基盤（`pactl`）が見つからない場合、画面下に案内が出ます。「セットアップ…」を押すと、次の処理を行います。
+
+1. 配布版（Ubuntu / Debian / Fedora / Arch / openSUSE など）を判別します。
+2. PipeWire と PulseAudio を比べ、**今動いている方をおすすめ**（★）として上に並べます。どちらも動いていない時は PipeWire を勧めます。
+3. 各方式について、**ダウンロード量とインストール後の増加量** を見積もって表示します。
+4. 選んだものを、`pkexec`（画面にパスワードの入力が出ます）で導入します。途中の出力をダイアログに表示します。
+
+`pkexec` が無い環境では、実行するコマンドを表示するので、ターミナルで実行してください。インストール後にログアウトが必要な場合があります。
+
+## ビルドとテスト
 
 ```bash
 pip install -r requirements.txt
-python main.py
+python main.py                 # 起動
+python -m pytest tests -q      # テスト（実機の音声機器は不要）
+python tools/make_icon.py      # アイコン（assets/）を作り直す
 ```
 
-Linux で EQ を使う場合：EQ を適用すると `~/.config/pipewire/pipewire.conf.d/audiohub-eq.conf` が作られます。
-`systemctl --user restart pipewire` で反映され、出力先に `audiohub_eq_input` を選ぶと EQ が効きます。
+GitHub Actions（`.github/workflows/build.yml`）が、テストと Windows（x64）・Linux（x64・arm64）のビルドを行い、zip を作ります。Release を公開すると、zip を Release に添付します。
 
-設定と索引（SQLite）の保存先は次のとおりです。
+## 設定の保存場所
 
 - Windows：`%APPDATA%\AudioHub`
-
-Windows で既定の再生デバイスが無い場合（オーディオ機器の未接続・無効化）は、起動時に理由を画面下部に表示し、接続中のデバイス一覧だけを出します。
 - Linux：`~/.config/audiohub`
 
-環境変数 `AUDIOHUB_DATA_DIR` で場所を変えられます。
+環境変数 `AUDIOHUB_DATA_DIR` で変えられます。Linux の EQ と入力処理は、`~/.config/pipewire/pipewire.conf.d/` に設定ファイル（`audiohub-eq.conf`、`audiohub_in_*.conf`）を書き出します。
 
-## アイコン
+## 制限事項（正直な状況）
 
-`assets/icon.png`（512px）と `assets/icon.ico` は `tools/make_icon.py` で生成します。
-デザインを変えたい時はこのスクリプトを編集して `python tools/make_icon.py` を実行してください（PySide6 と Pillow が必要です）。
-
-## テスト
-
-```bash
-python -m pytest tests -q
-```
-
-テストは GUI や実際の音声機器を使いません。DB・セットの検証・Bluetooth 制限・遅延補正・PipeWire 設定の生成・`pactl` 出力の解析を確認します。
-
-## ビルド（GitHub Actions）
-
-`.github/workflows/build.yml` が、Windows（x64）・Linux（x64）・Linux（arm64）のzipを作ります。
-
-- 手動実行（workflow_dispatch）：成果物は Actions の Artifacts に入ります
-- Release を公開：タグからバージョンを埋め込み、zip を Release に添付します
-
-## 制限事項・未実装
-
-- **Windows**：既定の出力の音量・ミュートのみ対応しています。既定デバイスの切替、複数台同時出力（ループバック転送）、システム全体の EQ（Equalizer APO 連携を含む）は未実装です。pycaw の挙動は実機での確認が必要です。
-- **遅延補正**：セットに遅延値を保存し、補正量は計算できます（`routing.delay_compensation`）。ただし実際の遅延を音に適用する処理は未実装です。
-- **バランス（L/R）**：保存項目はありますが、適用はしていません。
-- **31 バンド EQ・パラメトリック EQ の画面**：データ構造は対応済みですが、画面からの編集は 10 バンドのみです。
-- **入力（マイク）管理・ノイズ抑制・アプリ別ミキサー・グローバルホットキー・自動切替ルール**：未実装です（設計書の Phase 4）。
+- **実機での確認**：この版は、ロジック（DB・ルーティング計算・設定の生成・パッケージ管理の出力解析）をテストで確認し、GUI をオフスクリーンで動かして確認しています。**実際の音声機器・PipeWire の再起動・apt などの導入は、実機で確認してください。** 特に、Linux の入力処理（`target.object` による機器の指定、LADSPA の制御名）と、Windows の pycaw の挙動は要確認です。
+- **Windows**：既定の出力の音量・ミュートと一覧のみ対応です。既定デバイスの切替、同時出力、EQ、入力の処理、ループバックは未実装です。
+- **入力の処理**：ゲイン・ハイパス・ノイズ抑制・EQ のみです。ノイズゲートとコンプレッサーは未実装です。
+- **入力の音量メーター**：未実装です。
+- **出力の処理**：ラウドネス補正、ステレオ拡張、クロスフェード（ヘッドホン）、モノラル化は未実装です。サンプルレート・ビット深度の切替も未実装です。
+- **ハンドル**：PipeWire を再起動すると、この起動中に作った接続は消えます。アプリが張り直します。
+- **サイズの見積もり**：パッケージ管理ツールの出力から計算するため、表示は概算です。Arch（pacman）は依存パッケージを含みません。
+- **RPi**：Linux の arm64 として同じ手順で動きますが、実機未確認です。
 
 ## 構成
 
@@ -83,26 +93,27 @@ python -m pytest tests -q
 AudioHub/
 ├── .github/workflows/build.yml   # テスト・ビルド・Release 添付
 ├── assets/                       # アイコン（icon.png / icon.ico）
+├── docs/audiohub_markdown.md     # 企画・詳細設計書
 ├── tools/make_icon.py            # アイコン生成
-├── audio_backend/                # OS別のオーディオ制御
+├── audio_backend/                # OS 別の音声制御
 │   ├── base.py                   # 共通インターフェース・MemoryBackend（テスト用）
 │   ├── linux_pulse.py            # pactl（PulseAudio / PipeWire-pulse）
-│   ├── linux_pipewire.py         # EQ を filter-chain として書き出す
+│   ├── linux_pipewire.py         # EQ・入力処理の設定書き出し、再起動
 │   └── windows_wasapi.py         # WASAPI（pycaw）
-├── tests/                        # test_core.py / test_audio_mock.py
-├── app_version.py
-├── config.py                     # config.json と保存先
-├── db.py                         # SQLite（デバイス・セット・EQ プリセット・バックアップ）
-├── dsp_engine.py                 # EQ 計算・PipeWire 設定の生成
-├── i18n.py                       # 日本語 / 英語
-├── main.py                       # GUI（PySide6）
-├── presets.py                    # 標準 EQ プリセット
-├── routing.py                    # セットの検証・適用（BT 1台制限・音量・遅延補正）
-├── single_instance.py            # 多重起動の防止（QLocalServer）
-├── tray.py                       # システムトレイ
-├── updater.py                    # 最新版の確認
-├── pyproject.toml
-└── requirements.txt
+├── ui/                           # 画面（タブごと）
+│   ├── output_tab.py  sets_tab.py  input_tab.py  mixer_tab.py
+│   ├── eq_tab.py  automation_tab.py  settings_tab.py
+│   ├── setup_dialog.py           # Linux の音声基盤の導入
+│   ├── common.py  theme.py
+├── tests/                        # test_core / test_audio_mock / test_features / test_windows_backend
+├── automation.py                 # 接続・切断の検出とルール
+├── hotkeys.py                    # グローバルホットキー（pynput）
+├── linux_setup.py                # 配布版の判別・おすすめ・サイズ見積もり・導入コマンド
+├── routing.py                    # セット・入力の適用、遅延補正、復元
+├── dsp_engine.py                 # EQ 計算、PipeWire 設定の生成
+├── db.py  config.py  i18n.py  presets.py  updater.py  tray.py  single_instance.py
+├── main.py                       # 起動・メインウィンドウ
+└── requirements.txt  pyproject.toml
 ```
 
 ## ライセンス

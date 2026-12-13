@@ -2,7 +2,7 @@
 import json
 import os
 import sys
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 
 APP_DIR_NAME = "AudioHub"
 
@@ -27,8 +27,11 @@ def data_dir() -> str:
 
 @dataclass
 class Config:
-    language: str = "ja"       # ja / en（反映はアプリの再起動後）
-    close_to_tray: bool = True  # 閉じるボタンでトレイに常駐するか
+    language: str = "ja"          # ja / en（反映は再起動後）
+    theme: str = "system"         # system / light / dark
+    close_to_tray: bool = True
+    restore_on_start: bool = True
+    hotkeys: dict = field(default_factory=dict)  # {"<ctrl>+<alt>+1": {"action": ..., "arg": ...}}
 
     @classmethod
     def load(cls, path: str) -> "Config":

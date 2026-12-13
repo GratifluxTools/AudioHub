@@ -1,0 +1,164 @@
+"""セットタブ：出力セットの作成・編集・適用。メンバーごとに音量・バランス・遅延補正・ミュートを設定する。"""
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget)
+
+import routing
+from i18n import t
+from routing import RoutingError
+from ui.common import clear_layout, err_text, scroll_wrap, slider
+
+
+class SetsTab(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.current_id = None
+        self.member_rows = {}  # device_id -> (チェック, 音量, バランス, 遅延, ミュート)
+
+        root = QHBoxLayout(self)
+        left = QVBoxLayout()
+        self.set_list = QListWidget()
+        self.set_list.currentItemChanged.connect(self._on_select)
+        self.new_edit = QLineEdit()
+        self.new_edit.setPlaceholderText(t("set_name"))
+        btn_new = QPushButton(t("create"))
+        btn_new.clicked.connect(self._create)
+        btn_del = QPushButton(t("delete"))
+        btn_del.clicked.connect(self._delete)
+        left.addWidget(self.set_list)
+        left.addWidget(self.new_edit)
+        left.addWidget(btn_new)
+        left.addWidget(btn_del)
+
+        right = QVBoxLayout()
+        self.master = slider(0, 100, 100)
+        self.preset = QComboBox()
+        self.members_host = QWidget()
+        self.members_layout = QVBoxLayout(self.members_host)
+        self.members_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        btn_save = QPushButton(t("save"))
+        btn_save.clicked.connect(self._save)
+        btn_apply = QPushButton(t("apply"))
+        btn_apply.clicked.connect(self._apply)
+        right.addWidget(QLabel(t("master")))
+        right.addWidget(self.master)
+        right.addWidget(QLabel(t("eq_preset")))
+        right.addWidget(self.preset)
+        right.addWidget(scroll_wrap(self.members_host), 1)
+        buttons = QHBoxLayout()
+        buttons.addWidget(btn_save)
+        buttons.addWidget(btn_apply)
+        right.addLayout(buttons)
+
+        root.addLayout(left, 1)
+        root.addLayout(right, 2)
+
+    def reload(self):
+        keep = self.current_id
+        self.set_list.blockSignals(True)  # 作り直しの途中で選択が消えないように
+        self.set_list.clear()
+        for s in self.win.db.list_sets():
+            item = QListWidgetItem(s["name"] + ("  ✓" if s["is_active"] else ""))
+            item.setData(Qt.ItemDataRole.UserRole, s["set_id"])
+            self.set_list.addItem(item)
+        row = -1
+        for i in range(self.set_list.count()):
+            if self.set_list.item(i).data(Qt.ItemDataRole.UserRole) == keep:
+                row = i
+        self.set_list.setCurrentRow(row)
+        self.set_list.blockSignals(False)
+        self.current_id = keep if row >= 0 else None
+        self.preset.clear()
+        self.preset.addItem(t("none"), None)
+        for p in self.win.db.list_eq_presets():
+            self.preset.addItem(p["name"], p["preset_id"])
+        self.reload_devices()
+
+    def reload_devices(self):
+        clear_layout(self.members_layout)
+        self.member_rows = {}
+        for d in self.win.devices:
+            row = QWidget()
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            chk = QCheckBox(d.name)
+            vol = QSpinBox()
+            vol.setRange(0, 100)
+            vol.setSuffix(" %")
+            vol.setToolTip(t("volume"))
+            bal = QSpinBox()
+            bal.setRange(-100, 100)
+            bal.setPrefix("L/R ")
+            bal.setToolTip(t("balance"))
+            delay = QSpinBox()
+            delay.setRange(0, 2000)
+            delay.setSuffix(" ms")
+            delay.setToolTip(t("delay_ms"))
+            mute = QCheckBox(t("mute"))
+            h.addWidget(chk, 1)
+            for w in (vol, bal, delay, mute):
+                h.addWidget(w)
+            self.members_layout.addWidget(row)
+            self.member_rows[d.device_id] = (chk, vol, bal, delay, mute)
+        self._load()
+
+    def _on_select(self, current, _previous=None):
+        self.current_id = current.data(Qt.ItemDataRole.UserRole) if current else None
+        self._load()
+
+    def _load(self):
+        data = self.win.db.get_set(self.current_id) if self.current_id else None
+        self.master.setValue(round(data["master_volume"] * 100) if data else 100)
+        index = self.preset.findData(data["eq_preset_id"]) if data and data["eq_preset_id"] else -1
+        self.preset.setCurrentIndex(max(index, 0))
+        members = {m["device_id"]: m for m in data["members"]} if data else {}
+        for device_id, (chk, vol, bal, delay, mute) in self.member_rows.items():
+            m = members.get(device_id)
+            chk.setChecked(m is not None)
+            vol.setValue(round(m["volume"] * 100) if m else 100)
+            bal.setValue(round(m["balance"] * 100) if m else 0)
+            delay.setValue(int(m["delay_ms"]) if m else 0)
+            mute.setChecked(bool(m["is_muted"]) if m else False)
+
+    def _save(self) -> bool:
+        if not self.current_id:
+            return False
+        members = []
+        for device_id, (chk, vol, bal, delay, mute) in self.member_rows.items():
+            if chk.isChecked():
+                members.append({"device_id": device_id, "volume": vol.value() / 100,
+                                "balance": bal.value() / 100, "delay_ms": float(delay.value()),
+                                "is_muted": mute.isChecked()})
+        try:
+            routing.check_members(members, self.win.db.connection_types())
+        except RoutingError as e:
+            QMessageBox.warning(self, "AudioHub", err_text(e))
+            return False
+        self.win.db.save_set(self.current_id, self.master.value() / 100, self.preset.currentData(), members)
+        self.win.notify(t("saved"))
+        return True
+
+    def _apply(self):
+        if self.current_id and self._save():
+            self.win.apply_set_id(self.current_id)
+
+    def _create(self):
+        try:
+            self.current_id = self.win.db.create_set(self.new_edit.text())
+        except ValueError as e:
+            QMessageBox.warning(self, "AudioHub", err_text(e))
+            return
+        self.new_edit.clear()
+        self.reload()
+        self.win.automation_tab.reload()
+
+    def _delete(self):
+        if not self.current_id:
+            return
+        if QMessageBox.question(self, "AudioHub", t("confirm_delete_set")) != QMessageBox.StandardButton.Yes:
+            return
+        self.win.db.delete_set(self.current_id)
+        self.current_id = None
+        self.reload()
+        self.win.automation_tab.reload()
