@@ -12,7 +12,7 @@ from audio_backend.linux_pulse import _volume_and_balance, check_pactl_version, 
 from audio_backend.base import BackendError  # noqa: E402
 import linux_setup as ls  # noqa: E402
 from dsp_engine import input_chain_conf, make_bands, output_eq_conf  # noqa: E402
-from ui.automation_tab import valid_hotkey  # noqa: E402
+from hotkey_syntax import valid_hotkey  # noqa: E402
 
 
 # ---- PipeWire 入力処理：マイクの受け口は Audio/Sink ではなく passive ----

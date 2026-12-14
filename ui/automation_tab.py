@@ -1,24 +1,16 @@
 """自動化タブ：デバイスの接続・切断でセットを切り替えるルールと、グローバルホットキー。
 ホットキーは登録時に書式を確かめる。Wayland では pynput のグローバルホットキーは動かないので注意を出す。"""
 import os
-import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
+from hotkey_syntax import valid_hotkey
 from hotkeys import HotkeyManager
 from i18n import t
 
 ACTIONS = [("act_apply_set", "apply_set"), ("act_mute_input", "mute_input"), ("act_mute_output", "mute_output")]
-# 例: <ctrl>+<alt>+1 / <shift>+a / <f5>（pynput の書式）
-HOTKEY_RE = re.compile(r"^((<(ctrl|alt|shift|cmd)>)\+)*(<f\d{1,2}>|<[a-z]+>|[a-z0-9])$")
-
-
-def valid_hotkey(combo: str) -> bool:
-    return bool(HOTKEY_RE.match(combo.strip().lower()))
-
-
 class AutomationTab(QWidget):
     def __init__(self, win):
         super().__init__()
