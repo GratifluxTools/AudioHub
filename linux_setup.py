@@ -1,5 +1,6 @@
 """Linux の音声基盤（PipeWire / PulseAudio）の検出と、不足パッケージの導入支援。
 サイズ見積もりとインストールは、配布版ごとのパッケージ管理ツール（apt・dnf・pacman・zypper）を使う。"""
+import os
 import re
 import shlex
 import shutil
@@ -86,7 +87,8 @@ def detect_running_server():
     if not shutil.which("pactl"):
         return None
     try:
-        out = subprocess.run(["pactl", "info"], capture_output=True, text=True, timeout=5).stdout
+        out = subprocess.run(["pactl", "info"], capture_output=True, text=True, timeout=5,
+                             env={**os.environ, "LC_ALL": "C"}).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
     return parse_pactl_server(out)
@@ -167,9 +169,10 @@ def parse_pacman_info(text: str):
     return dl, inst
 
 
-def _run(argv, timeout=120) -> str:
+def _run(argv, timeout=60) -> str:
     try:
-        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                                env={**os.environ, "LC_ALL": "C"})
         return (result.stdout or "") + "\n" + (result.stderr or "")
     except (OSError, subprocess.TimeoutExpired):
         return ""

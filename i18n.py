@@ -168,3 +168,30 @@ _PAIRS.update({
 })
 
 _PAIRS.update({"input_stop": ("Stop", "停止")})
+
+_PAIRS.update({
+    "applying": ("Applying…", "適用しています…"),
+    "checking_update": ("Checking for updates…", "更新を確認しています…"),
+    "eq_need_set": ("Apply an output set first. EQ belongs to the active set.",
+                    "先に出力セットを適用してください。EQ は有効なセットに属します。"),
+    "eq_clear": ("Remove EQ", "EQを外す"),
+    "auto_skip_restart": ("Automation skipped a change that needs a PipeWire restart.",
+                          "PipeWire の再起動が必要な変更のため、自動切替では適用しませんでした。"),
+    "device_changed": ("Devices changed. Press Refresh in Sets / Input to update them.",
+                       "デバイスが変わりました。セット・入力は「更新」で反映してください。"),
+    "disconnected": ("disconnected", "未接続"),
+    "balance_center": ("Center", "中央"),
+    "balance_reset": ("Center", "中央に戻す"),
+    "mixer_set_entry": ("[Set] Applied output set", "[セット] 適用中の出力セット"),
+    "rule_toggle": ("On / Off", "有効/無効"),
+    "rule_off": ("off", "無効"),
+    "hotkey_invalid": ("Invalid key format. Examples: <ctrl>+<alt>+1, <shift>+a, <f5>",
+                       "キーの書式が正しくありません。例: <ctrl>+<alt>+1、<shift>+a、<f5>"),
+    "hotkey_wayland": ("Wayland detected: global hotkeys do not work here. Use X11 to use them.",
+                       "Wayland では、グローバルホットキーは動きません（X11 で使えます）。"),
+    "autostart": ("Start AudioHub when I sign in", "サインイン時に AudioHub を起動する"),
+    "err_chain_missing": ("The processing chain did not appear.", "処理チェーンが見つかりません。"),
+    "err_restart_needed": ("A PipeWire restart is needed for this change.", "この変更には PipeWire の再起動が必要です。"),
+    "err_eq_unsupported": ("EQ is not supported on this platform.", "このOSでは EQ は未対応です。"),
+    "err_not_found": ("(not found)", "（見つかりません）"),
+})

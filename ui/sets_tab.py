@@ -1,9 +1,11 @@
-"""セットタブ：出力セットの作成・編集・適用。メンバーごとに音量・バランス・遅延補正・ミュートを設定する。"""
+"""セットタブ：出力セットの作成・編集・適用。
+メンバーごとに音量・バランス・遅延補正・ミュートを設定する。未接続の機器も「未接続」として残す。"""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 import routing
+from dsp_engine import OUT_EQ_SINK
 from i18n import t
 from routing import RoutingError
 from ui.common import clear_layout, err_text, scroll_wrap, slider
@@ -26,10 +28,13 @@ class SetsTab(QWidget):
         btn_new.clicked.connect(self._create)
         btn_del = QPushButton(t("delete"))
         btn_del.clicked.connect(self._delete)
+        btn_refresh = QPushButton(t("refresh"))
+        btn_refresh.clicked.connect(win.refresh_devices)
         left.addWidget(self.set_list)
         left.addWidget(self.new_edit)
         left.addWidget(btn_new)
         left.addWidget(btn_del)
+        left.addWidget(btn_refresh)
 
         right = QVBoxLayout()
         self.master = slider(0, 100, 100)
@@ -56,7 +61,7 @@ class SetsTab(QWidget):
 
     def reload(self):
         keep = self.current_id
-        self.set_list.blockSignals(True)  # 作り直しの途中で選択が消えないように
+        self.set_list.blockSignals(True)  # 作り直しの途中で選択を失わないように
         self.set_list.clear()
         for s in self.win.db.list_sets():
             item = QListWidgetItem(s["name"] + ("  ✓" if s["is_active"] else ""))
@@ -76,13 +81,21 @@ class SetsTab(QWidget):
         self.reload_devices()
 
     def reload_devices(self):
+        """接続中の機器に加えて、このセットに入っているが未接続の機器も行として残す。"""
         clear_layout(self.members_layout)
         self.member_rows = {}
-        for d in self.win.devices:
+        entries = [(d.device_id, self.win.display_name(d.device_id, d.name), True)
+                   for d in self.win.devices if d.device_id != OUT_EQ_SINK]
+        connected = {e[0] for e in entries}
+        data = self.win.db.get_set(self.current_id) if self.current_id else None
+        for m in (data["members"] if data else []):
+            if m["device_id"] not in connected:
+                entries.append((m["device_id"], f"[{t('disconnected')}] {self.win.display_name(m['device_id'])}", False))
+        for device_id, label, _online in entries:
             row = QWidget()
             h = QHBoxLayout(row)
             h.setContentsMargins(0, 0, 0, 0)
-            chk = QCheckBox(d.name)
+            chk = QCheckBox(label)
             vol = QSpinBox()
             vol.setRange(0, 100)
             vol.setSuffix(" %")
@@ -100,7 +113,7 @@ class SetsTab(QWidget):
             for w in (vol, bal, delay, mute):
                 h.addWidget(w)
             self.members_layout.addWidget(row)
-            self.member_rows[d.device_id] = (chk, vol, bal, delay, mute)
+            self.member_rows[device_id] = (chk, vol, bal, delay, mute)
         self._load()
 
     def _on_select(self, current, _previous=None):
@@ -158,6 +171,13 @@ class SetsTab(QWidget):
             return
         if QMessageBox.question(self, "AudioHub", t("confirm_delete_set")) != QMessageBox.StandardButton.Yes:
             return
+        # このセットを指す自動切替ルールとホットキーも消す（残るとゴミになる）
+        self.win.db.delete_rules_for_set("output", self.current_id)
+        for combo, binding in list(self.win.config.hotkeys.items()):
+            if binding.get("action") == "apply_set" and binding.get("arg") == self.current_id:
+                self.win.config.hotkeys.pop(combo, None)
+        self.win.save_config()
+        self.win.restart_hotkeys()
         self.win.db.delete_set(self.current_id)
         self.current_id = None
         self.reload()

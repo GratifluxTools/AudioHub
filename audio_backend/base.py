@@ -3,6 +3,8 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
 
+from dsp_engine import INPUT_PREFIX, OUT_EQ_NAME, OUT_EQ_SINK
+
 NOT_SUPPORTED = "この操作は、このOS・このバックエンドでは未対応です。"
 
 
@@ -27,7 +29,7 @@ class OutputDevice:
     """出力・入力デバイス。volume は 0.0〜1.0、balance は -1.0（左）〜 1.0（右）。"""
     device_id: str
     name: str
-    connection_type: str = "unknown"  # wired / bluetooth / virtual / unknown
+    connection_type: str = "unknown"
     is_default: bool = False
     volume: float = 1.0
     muted: bool = False
@@ -36,7 +38,6 @@ class OutputDevice:
 
 @dataclass(frozen=True)
 class AppStream:
-    """アプリ別の再生ストリーム（ミキサー用）。"""
     stream_id: str
     app_name: str
     volume: float
@@ -49,11 +50,11 @@ class AudioBackend(ABC):
     supports_links = False      # 同時出力・入力モニター（ループバック）
     supports_streams = False    # アプリ別ミキサー
     supports_eq = False
-    supports_input_dsp = False  # 入力の処理チェーン（ゲイン・ハイパス・ノイズ抑制）
+    supports_input_dsp = False  # 入力の処理チェーン
 
+    # ---- 出力 ----
     @abstractmethod
-    def list_outputs(self) -> list:
-        """出力デバイス（OutputDevice）の一覧。"""
+    def list_outputs(self) -> list: ...
 
     @abstractmethod
     def set_volume(self, device_id: str, volume: float) -> None: ...
@@ -70,6 +71,7 @@ class AudioBackend(ABC):
     def toggle_default_output_mute(self) -> None:
         raise Unsupported(NOT_SUPPORTED)
 
+    # ---- 入力 ----
     def list_inputs(self) -> list:
         raise Unsupported(NOT_SUPPORTED)
 
@@ -82,6 +84,7 @@ class AudioBackend(ABC):
     def toggle_default_input_mute(self) -> None:
         raise Unsupported(NOT_SUPPORTED)
 
+    # ---- 接続（同時出力・モニター） ----
     def create_null_sink(self, name: str) -> None:
         raise Unsupported(NOT_SUPPORTED)
 
@@ -89,12 +92,12 @@ class AudioBackend(ABC):
         return None
 
     def link(self, source_id: str, sink_id: str, latency_ms: int) -> str:
-        """source の音を sink へ流す（ループバック）。戻り値は解除に使うハンドル。"""
         raise Unsupported(NOT_SUPPORTED)
 
     def unlink(self, handle: str) -> None:
         return None
 
+    # ---- アプリ別ミキサー ----
     def list_streams(self) -> list:
         raise Unsupported(NOT_SUPPORTED)
 
@@ -107,15 +110,21 @@ class AudioBackend(ABC):
     def move_stream(self, stream_id: str, sink_id: str) -> None:
         raise Unsupported(NOT_SUPPORTED)
 
-    def apply_eq(self, bands: list, preamp_db: float) -> str:
-        raise Unsupported(NOT_SUPPORTED)
-
-    def apply_input_chain(self, name: str, source_id: str, params: dict) -> str:
-        """入力の処理チェーンを作り、仮想マイク（ソース）の名前を返す。"""
-        raise Unsupported(NOT_SUPPORTED)
-
-    def remove_input_chain(self, name: str) -> None:
+    # ---- 設定ファイル（PipeWire の EQ・入力処理） ----
+    def rnnoise_plugin(self):
         return None
+
+    def conf_pending(self, name: str, text) -> bool:
+        """設定 name を text にすると変わるか（text が None なら「削除」）。"""
+        return False
+
+    def write_conf(self, name: str, text) -> None:
+        """text が None なら設定を削除する。反映には再起動が必要。"""
+        if text is not None:
+            raise Unsupported(NOT_SUPPORTED)
+
+    def list_confs(self) -> list:
+        return []
 
     def restart_audio_server(self) -> None:
         raise Unsupported(NOT_SUPPORTED)
@@ -126,23 +135,22 @@ class AudioBackend(ABC):
 
 
 class MemoryBackend(AudioBackend):
-    """実機がない環境とテスト用。状態はメモリ上にだけ持つ。"""
+    """実機がない環境とテスト用。状態はメモリ上にだけ持つ（設定の反映も模擬する）。"""
     name = "memory"
     supports_links = True
     supports_streams = True
     supports_eq = True
     supports_input_dsp = True
 
-    def __init__(self, devices=None, inputs=None, streams=None):
+    def __init__(self, devices=None, inputs=None, streams=None, rnnoise=None):
         self.devices = {d.device_id: d for d in (devices or [])}
         self.inputs = {d.device_id: d for d in (inputs or [])}
         self.streams = {s.stream_id: s for s in (streams or [])}
         self.default = None
-        self.default_input = None
         self.null_sinks = set()
         self.links = {}
-        self.chains = {}
-        self.eq = None
+        self.confs = {}
+        self.rnnoise = rnnoise
         self.restarts = 0
         self._seq = 0
 
@@ -188,10 +196,6 @@ class MemoryBackend(AudioBackend):
     def set_input_mute(self, device_id, muted):
         self.inputs[device_id] = replace(self._input(device_id), muted=bool(muted))
 
-    def toggle_default_input_mute(self):
-        if self.default_input in self.inputs:
-            self.set_input_mute(self.default_input, not self.inputs[self.default_input].muted)
-
     def create_null_sink(self, name):
         self.null_sinks.add(name)
 
@@ -221,24 +225,34 @@ class MemoryBackend(AudioBackend):
     def move_stream(self, stream_id, sink_id):
         self.streams[stream_id] = replace(self.streams[stream_id], sink_id=sink_id)
 
-    def apply_eq(self, bands, preamp_db):
-        self.eq = (list(bands), float(preamp_db))
-        return "memory"
+    def rnnoise_plugin(self):
+        return self.rnnoise
 
-    def apply_input_chain(self, name, source_id, params):
-        if source_id not in self.inputs:
-            raise BackendError(f"input not found: {source_id}")
-        self.chains[name] = (source_id, dict(params))
-        out = f"{name}_output"
-        self.inputs[out] = OutputDevice(out, out, "virtual")
-        return out
+    def conf_pending(self, name, text):
+        return self.confs.get(name) != text
 
-    def remove_input_chain(self, name):
-        self.chains.pop(name, None)
-        self.inputs.pop(f"{name}_output", None)
+    def write_conf(self, name, text):
+        if text is None:
+            self.confs.pop(name, None)
+        else:
+            self.confs[name] = text
+        if name == OUT_EQ_NAME:
+            if text is None:
+                self.devices.pop(OUT_EQ_SINK, None)
+            else:
+                self.devices[OUT_EQ_SINK] = OutputDevice(OUT_EQ_SINK, "AudioHub EQ", "virtual")
+        if name.startswith(INPUT_PREFIX):
+            out = f"{name}_output"
+            if text is None:
+                self.inputs.pop(out, None)
+            else:
+                self.inputs[out] = OutputDevice(out, out, "virtual")
+
+    def list_confs(self):
+        return list(self.confs)
 
     def restart_audio_server(self):
-        # 実際の再起動と同じく、接続はすべて消える
+        # 実際の再起動と同じく、接続はすべて消える（設定ファイルは残る）
         self.restarts += 1
         self.links.clear()
         self.null_sinks.clear()

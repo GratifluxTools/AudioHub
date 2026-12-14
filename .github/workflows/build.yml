@@ -22,8 +22,13 @@ jobs:
           python-version: "3.12"
       - name: 依存関係とテスト
         run: |
-          pip install -r requirements.txt pytest
+          pip install -r requirements.txt pytest pyflakes
+          python -m pyflakes .
           python -m pytest tests -q
+
+      - name: 起動確認（画面なしで読み込めるか）
+        run: |
+          python -c "import sys; sys.path.insert(0, '.'); import main; print('import ok')"
 
   build:
     needs: test
@@ -68,11 +73,15 @@ jobs:
 
       - name: ビルド（PyInstaller・Windows・アイコン付き）
         if: matrix.target == 'windows'
-        run: pyinstaller --noconfirm --windowed --name AudioHub --icon assets/icon.ico --add-data "assets;assets" main.py
+        run: >
+          pyinstaller --noconfirm --windowed --name AudioHub --icon assets/icon.ico --add-data "assets;assets"
+          --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32 main.py
 
       - name: ビルド（PyInstaller・Linux）
         if: matrix.target == 'linux'
-        run: pyinstaller --noconfirm --windowed --name AudioHub --add-data "assets:assets" main.py
+        run: >
+          pyinstaller --noconfirm --windowed --name AudioHub --add-data "assets:assets"
+          --hidden-import pynput.keyboard._xorg --hidden-import pynput.mouse._xorg main.py
 
       - name: パッケージ化（Windows）
         if: matrix.target == 'windows'

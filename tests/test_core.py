@@ -79,13 +79,16 @@ def test_auto_preamp_prevents_clipping():
     assert auto_preamp(make_bands([-2] * 10)) == 0.0
 
 
-def test_pipewire_conf_contains_every_band():
-    from dsp_engine import make_bands, pipewire_filter_chain_conf
-    text = pipewire_filter_chain_conf(make_bands([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), -10.0)
-    assert text.count("bq_peaking") == 10
+def test_output_eq_conf_is_stereo_and_contains_every_band():
+    from dsp_engine import OUT_EQ_OUT, OUT_EQ_SINK, make_bands, output_eq_conf
+    text = output_eq_conf(make_bands([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), -10.0, "alsa_output.usb")
+    assert text.count("bq_peaking") == 20            # 10 バンド × 2 チャンネル
+    assert "audio.position = [ FL, FR ]" in text
+    assert "audio.channels = 2" in text
+    assert f'node.name = "{OUT_EQ_SINK}"' in text and f'node.name = "{OUT_EQ_OUT}"' in text
+    assert 'target.object = "alsa_output.usb"' in text
     assert '"Gain" = 10.00' in text
-    assert 'output = "eq8:Out" input = "eq9:In"' in text
-    assert 'outputs = [ "eq9:Out" ]' in text
+
 
 
 # ---------- DB ----------

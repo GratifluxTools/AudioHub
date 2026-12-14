@@ -41,7 +41,7 @@ def test_single_device_set_sets_default_and_volume(env):
     db, be, reg = env
     sid = db.create_set("作業")
     db.save_set(sid, 0.5, None, [member("spk", 1.0)])
-    assert activate_set(db, be, reg, sid) == "spk"
+    assert activate_set(db, be, reg, sid)["restarted"] is False
     assert be.default == "spk"
     assert be.devices["spk"].volume == pytest.approx(0.5)
     assert db.active_set_id() == sid
@@ -51,7 +51,8 @@ def test_multi_device_set_uses_null_sink_and_links(env):
     db, be, reg = env
     sid = db.create_set("映画")
     db.save_set(sid, 1.0, None, [member("spk"), member("hp")])
-    assert activate_set(db, be, reg, sid) == SET_SINK_NAME
+    activate_set(db, be, reg, sid)
+    assert be.default == SET_SINK_NAME
     assert SET_SINK_NAME in be.null_sinks
     targets = sorted(sink for _src, sink, _lat in be.links.values())
     assert targets == ["hp", "spk"]
@@ -141,12 +142,73 @@ def test_input_set_with_processing_restarts_and_links_chain_output(env):
     db.save_input_set(sid, source_id="mic", dsp_enabled=True, gain_db=3.0, highpass_hz=80,
                       monitor_target="spk", latency_ms=30)
     result = activate_input_set(db, be, reg, sid)
-    assert result["restarted"] is True
-    assert be.restarts == 1
     chain = input_chain_name(sid)
-    assert chain in be.chains
+    assert result["restarted"] is True and be.restarts == 1
+    assert chain in be.confs and "bq_highpass" in be.confs[chain]
     assert result["monitor_source"] == f"{chain}_output"
     assert list(be.links.values()) == [(f"{chain}_output", "spk", 30)]
+
+
+def test_input_change_needs_restart_only_once(env):
+    db, be, reg = env
+    sid = db.create_input_set("二回目")
+    db.save_input_set(sid, source_id="mic", dsp_enabled=True, gain_db=1.0)
+    activate_input_set(db, be, reg, sid)
+    assert be.restarts == 1
+    deactivate_input_set(db, be, reg, sid)
+    assert be.restarts == 2          # 設定を消したので、もう一度再起動する
+    assert input_chain_name(sid) not in be.confs
+
+
+def test_switching_input_sets_removes_stale_processing_chain(env):
+    db, be, reg = env
+    a = db.create_input_set("A")
+    b = db.create_input_set("B")
+    db.save_input_set(a, source_id="mic", dsp_enabled=True)
+    db.save_input_set(b, source_id="mic")
+    activate_input_set(db, be, reg, a)
+    activate_input_set(db, be, reg, b)
+    assert input_chain_name(a) not in be.confs          # 仮想マイクが残らない
+    assert be.restarts == 2                            # 削除も再起動で反映する
+
+
+def test_output_set_eq_needs_restart_and_routes_through_eq_sink(env):
+    db, be, reg = env
+    from dsp_engine import OUT_EQ_NAME, OUT_EQ_SINK, make_bands
+    pid = db.save_eq_preset("ヴォーカル", make_bands([2] * 10))
+    sid = db.create_set("音楽")
+    db.save_set(sid, 1.0, pid, [member("hp")])
+    result = activate_set(db, be, reg, sid)
+    assert result["restarted"] is True and be.restarts == 1
+    assert OUT_EQ_NAME in be.confs
+    assert be.default == OUT_EQ_SINK
+    # 同じ設定ならもう再起動しない
+    assert activate_set(db, be, reg, sid)["restarted"] is False
+    assert be.restarts == 1
+
+
+def test_eq_removed_from_set_removes_conf(env):
+    db, be, reg = env
+    from dsp_engine import OUT_EQ_NAME, make_bands
+    pid = db.save_eq_preset("一時", make_bands([1] * 10))
+    sid = db.create_set("EQ外す")
+    db.save_set(sid, 1.0, pid, [member("hp")])
+    activate_set(db, be, reg, sid)
+    db.save_set(sid, 1.0, None, [member("hp")])
+    activate_set(db, be, reg, sid)
+    assert OUT_EQ_NAME not in be.confs
+    assert be.default == "hp"
+
+
+def test_restart_needed_is_refused_when_not_allowed(env):
+    db, be, reg = env
+    from dsp_engine import make_bands
+    pid = db.save_eq_preset("拒否", make_bands([1] * 10))
+    sid = db.create_set("拒否される")
+    db.save_set(sid, 1.0, pid, [member("hp")])
+    with pytest.raises(RoutingError, match="restart_needed"):
+        activate_set(db, be, reg, sid, allow_restart=False)
+    assert be.restarts == 0
 
 
 def test_input_without_source_is_refused(env):
@@ -193,15 +255,23 @@ def test_relink_after_restart_skips_excluded_set(env):
     assert be.links == {}
 
 
-def test_memory_backend_eq_and_streams(env):
+def test_memory_backend_streams_and_confs(env):
     _, be, _ = env
     be.streams["7"] = AppStream("7", "Music", 0.4, False, "spk")
     be.move_stream("7", "hp")
     assert be.streams["7"].sink_id == "hp"
-    assert be.apply_eq([], 0.0) == "memory"
+    be.write_conf("audiohub-out-eq", "x")
+    assert be.conf_pending("audiohub-out-eq", "x") is False
+    assert be.conf_pending("audiohub-out-eq", None) is True
 
 
-def test_apply_input_chain_needs_existing_source():
-    be = MemoryBackend()
+def test_base_backend_refuses_conf_writes_it_cannot_do():
+    from audio_backend.base import AudioBackend
+    class Plain(AudioBackend):
+        name = "plain"
+        def list_outputs(self): return []
+        def set_volume(self, d, v): ...
+        def set_mute(self, d, m): ...
     with pytest.raises(BackendError):
-        be.apply_input_chain("x", "nope", {})
+        Plain().write_conf("audiohub_in_1", "text")
+    Plain().write_conf("audiohub_in_1", None)  # 削除は何もしなくてよい

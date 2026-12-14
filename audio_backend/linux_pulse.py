@@ -1,25 +1,51 @@
-"""Linux の PulseAudio 互換 API（pactl）を使う実装。PipeWire の pipewire-pulse 上でも動く。"""
+"""Linux の PulseAudio 互換 API（pactl）を使う実装。PipeWire の pipewire-pulse 上でも動く。
+pactl の出力は LC_ALL=C で受ける（日本語ロケールでも解析できるように）。"""
 import json
+import os
 import re
 import shutil
 import subprocess
 
 from audio_backend.base import AppStream, AudioBackend, BackendError, OutputDevice, clamp01
 
-OWN_PREFIX = "audiohub_"  # 自分で作った仮想デバイス（出力セット・入力処理など）
-OWN_MODULES = ("module-loopback", "module-null-sink")
+HIDDEN_SINKS = ("audiohub_set",)     # 内部用の仮想出力（一覧には出さない）
+OUR_MARK = "AudioHub"                # 自分が作った接続の印（sink-input の application.name）
+OUR_PREFIX = "audiohub_"             # 自分が作った仮想デバイス名の接頭辞
+OUR_MODULES = ("module-loopback", "module-null-sink")
+MIN_PACTL_JSON = 16                  # pactl -f json に対応する最小のメジャー版数
+_checked_version = []
+
+
+def _env():
+    return {**os.environ, "LC_ALL": "C"}
 
 
 def run_pactl(*args: str) -> str:
     if not shutil.which("pactl"):
         raise BackendError("pactl が見つかりません。Linux のセットアップ（画面下の案内）から導入してください。")
     try:
-        result = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=10, check=True)
+        result = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=10,
+                                check=True, env=_env())
     except subprocess.CalledProcessError as e:
         raise BackendError(e.stderr.strip() or str(e)) from e
     except subprocess.TimeoutExpired as e:
         raise BackendError("pactl の応答がありません") from e
     return result.stdout
+
+
+def pactl_major_version(text: str):
+    m = re.search(r"(\d+)\.", text or "")
+    return int(m.group(1)) if m else None
+
+
+def check_pactl_version() -> None:
+    """pactl -f json が使えるか確認する（古い PulseAudio では案内を出す）。一度だけ確認する。"""
+    if _checked_version:
+        return
+    major = pactl_major_version(run_pactl("--version"))
+    if major is not None and major < MIN_PACTL_JSON:
+        raise BackendError(f"pactl {major} は古く、AudioHub に対応していません（版 {MIN_PACTL_JSON} 以上が必要です）。")
+    _checked_version.append(True)
 
 
 def connection_from_props(props: dict) -> str:
@@ -43,10 +69,11 @@ def _channels(volume: dict) -> list:
 
 
 def _volume_and_balance(volume: dict):
+    """音量は左右の大きい方、バランスは左右の差（左が小さいほど負）。"""
     chans = _channels(volume)
     if not chans:
         return 1.0, 0.0
-    level = sum(chans) / len(chans) / 100
+    level = max(chans) / 100
     balance = 0.0
     if len(chans) >= 2 and max(chans[:2]) > 0:
         balance = round((chans[1] - chans[0]) / max(chans[:2]), 3)
@@ -57,7 +84,7 @@ def parse_pactl_sinks(sinks_json: str, default_name: str) -> list:
     result = []
     for s in json.loads(sinks_json or "[]"):
         name = s.get("name", "")
-        if not name or name.startswith(OWN_PREFIX):
+        if not name or name in HIDDEN_SINKS:
             continue
         volume, balance = _volume_and_balance(s.get("volume", {}))
         result.append(OutputDevice(
@@ -73,7 +100,6 @@ def parse_pactl_sinks(sinks_json: str, default_name: str) -> list:
 
 
 def parse_pactl_sources(sources_json: str, default_name: str) -> list:
-    """入力デバイス。出力の監視用（monitor）ソースは除外する。"""
     result = []
     for s in json.loads(sources_json or "[]"):
         name = s.get("name", "")
@@ -96,12 +122,12 @@ def sink_index_map(sinks: list) -> dict:
 
 
 def parse_pactl_sink_inputs(sink_inputs_json: str, sink_names: dict) -> list:
-    """アプリ別ストリーム。ループバックなど内部用（module-*）は隠す。"""
+    """アプリ別ストリーム。内部用（module-* や AudioHub 自身の接続）は隠す。"""
     result = []
     for si in json.loads(sink_inputs_json or "[]"):
         props = si.get("properties", {})
         app = str(props.get("application.name") or props.get("media.name") or "?")
-        if app.startswith("module-"):
+        if app == OUR_MARK or app.startswith("module-"):
             continue
         volume, _ = _volume_and_balance(si.get("volume", {}))
         result.append(AppStream(
@@ -128,14 +154,27 @@ class LinuxPulseBackend(AudioBackend):
     supports_streams = True
 
     def list_outputs(self):
+        check_pactl_version()
         default_name = run_pactl("get-default-sink").strip()
         return parse_pactl_sinks(run_pactl("-f", "json", "list", "sinks"), default_name)
+
+    def _channel_count(self, device_id: str) -> int:
+        for s in json.loads(run_pactl("-f", "json", "list", "sinks") or "[]"):
+            if s.get("name") == device_id:
+                return max(1, len(s.get("volume", {})))
+        return 2
 
     def set_volume(self, device_id, volume):
         run_pactl("set-sink-volume", device_id, _pct(volume))
 
     def set_channel_volumes(self, device_id, left, right):
-        run_pactl("set-sink-volume", device_id, _pct(left), _pct(right))
+        """チャンネル数に合わせて渡す（モノラル・サラウンドでも失敗しないように）。"""
+        count = self._channel_count(device_id)
+        if count == 1:
+            run_pactl("set-sink-volume", device_id, _pct(max(left, right)))
+            return
+        values = [_pct(left), _pct(right)] + [_pct(max(left, right))] * (count - 2)
+        run_pactl("set-sink-volume", device_id, *values[:count])
 
     def set_mute(self, device_id, muted):
         run_pactl("set-sink-mute", device_id, "1" if muted else "0")
@@ -147,6 +186,7 @@ class LinuxPulseBackend(AudioBackend):
         run_pactl("set-sink-mute", "@DEFAULT_SINK@", "toggle")
 
     def list_inputs(self):
+        check_pactl_version()
         default_name = run_pactl("get-default-source").strip()
         return parse_pactl_sources(run_pactl("-f", "json", "list", "sources"), default_name)
 
@@ -171,8 +211,10 @@ class LinuxPulseBackend(AudioBackend):
                 run_pactl("unload-module", str(m["index"]))
 
     def link(self, source_id, sink_id, latency_ms):
-        out = run_pactl("load-module", "module-loopback", f"source={source_id}",
-                        f"sink={sink_id}", f"latency_msec={int(latency_ms)}")
+        # 接続の印（sink_input_properties）を付け、起動時に確実に外せるようにする
+        out = run_pactl("load-module", "module-loopback", f"source={source_id}", f"sink={sink_id}",
+                        f"latency_msec={int(latency_ms)}",
+                        f"sink_input_properties=application.name={OUR_MARK}")
         return out.strip()
 
     def unlink(self, handle):
@@ -182,6 +224,7 @@ class LinuxPulseBackend(AudioBackend):
             pass  # 既に無い場合は無視する
 
     def list_streams(self):
+        check_pactl_version()
         sinks = json.loads(run_pactl("-f", "json", "list", "sinks") or "[]")
         return parse_pactl_sink_inputs(run_pactl("-f", "json", "list", "sink-inputs"), sink_index_map(sinks))
 
@@ -195,8 +238,10 @@ class LinuxPulseBackend(AudioBackend):
         run_pactl("move-sink-input", stream_id, sink_id)
 
     def cleanup_session(self):
+        """前回の AudioHub が作った接続（印付き・仮想デバイス名を含むもの）を外す。"""
         for m in _modules():
-            if m.get("name") in OWN_MODULES and OWN_PREFIX in (m.get("argument") or ""):
+            arg = m.get("argument") or ""
+            if m.get("name") in OUR_MODULES and (OUR_MARK in arg or OUR_PREFIX in arg):
                 try:
                     run_pactl("unload-module", str(m["index"]))
                 except BackendError:

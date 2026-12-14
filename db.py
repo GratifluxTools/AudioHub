@@ -242,6 +242,38 @@ class Database:
         self.conn.execute("DELETE FROM automation_rules WHERE rule_id=?", (rule_id,))
         self.conn.commit()
 
+    def set_rule_enabled(self, rule_id: int, enabled: bool) -> None:
+        self.conn.execute("UPDATE automation_rules SET enabled=? WHERE rule_id=?", (int(enabled), rule_id))
+        self.conn.commit()
+
+    def delete_rules_for_set(self, kind: str, set_id: int) -> int:
+        """セットを削除する時、そのセットを指すルールも消す。"""
+        cur = self.conn.execute("DELETE FROM automation_rules WHERE target_kind=? AND target_set_id=?",
+                                (kind, set_id))
+        self.conn.commit()
+        return cur.rowcount
+
+    def upsert_eq_preset(self, name: str, bands: list, preamp_db=None) -> int:
+        """同じ名前の（ユーザー作成の）プリセットは上書きする。"""
+        name = name.strip()
+        if not name:
+            raise ValueError("name_empty")
+        validate_bands(bands)
+        if preamp_db is None:
+            preamp_db = auto_preamp(bands)
+        if self.conn.execute("SELECT 1 FROM eq_presets WHERE name=? AND is_builtin=1", (name,)).fetchone():
+            raise ValueError("name_exists")
+        row = self.conn.execute("SELECT preset_id FROM eq_presets WHERE name=? AND is_builtin=0", (name,)).fetchone()
+        if row:  # 既存の行を更新する（このプリセットを使っているセットの参照を保つ）
+            self.conn.execute("UPDATE eq_presets SET bands_json=?, preamp_db=? WHERE preset_id=?",
+                              (json.dumps(bands), float(preamp_db), row["preset_id"]))
+            self.conn.commit()
+            return row["preset_id"]
+        cur = self.conn.execute("INSERT INTO eq_presets(name, bands_json, preamp_db, is_builtin) VALUES (?,?,?,0)",
+                                (name, json.dumps(bands), float(preamp_db)))
+        self.conn.commit()
+        return cur.lastrowid
+
     # ---------- EQ プリセット ----------
     def list_eq_presets(self) -> list:
         rows = self.conn.execute(

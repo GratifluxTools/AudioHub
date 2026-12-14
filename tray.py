@@ -1,4 +1,4 @@
-"""システムトレイ常駐。右クリックからセットの切り替えと終了ができる。"""
+"""システムトレイ常駐。セットの切り替え（適用中はチェック表示）、ミュート切替、表示・終了。"""
 import os
 
 from PySide6.QtGui import QAction, QIcon
@@ -18,27 +18,34 @@ class Tray(QSystemTrayIcon):
         else:
             self.setIcon(QApplication.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
         self.setToolTip("AudioHub")
-
         self.menu = QMenu()
-        self.set_menu = QMenu(t("tab_sets"))
-        self.menu.aboutToShow.connect(self._rebuild_sets)
-        self.menu.addMenu(self.set_menu)
-        self.menu.addSeparator()
-        act_show = QAction(t("show"), self.menu)
-        act_show.triggered.connect(window.show_window)
-        act_quit = QAction(t("quit"), self.menu)
-        act_quit.triggered.connect(window.quit_app)
-        self.menu.addAction(act_show)
-        self.menu.addAction(act_quit)
+        self.menu.aboutToShow.connect(self._rebuild)
         self.setContextMenu(self.menu)
         self.activated.connect(self._on_activated)
 
-    def _rebuild_sets(self):
-        self.set_menu.clear()
+    def _rebuild(self):
+        self.menu.clear()
+        set_menu = self.menu.addMenu(t("tab_sets"))
         for s in self.window.db.list_sets():
-            act = QAction(s["name"], self.set_menu)
+            act = QAction(s["name"], set_menu)
+            act.setCheckable(True)
+            act.setChecked(bool(s["is_active"]))
             act.triggered.connect(lambda checked=False, sid=s["set_id"]: self.window.apply_set_id(sid))
-            self.set_menu.addAction(act)
+            set_menu.addAction(act)
+        self.menu.addSeparator()
+        act_mute_out = QAction(t("act_mute_output"), self.menu)
+        act_mute_out.triggered.connect(lambda: self.window.toggle_output_mute())
+        act_mute_in = QAction(t("act_mute_input"), self.menu)
+        act_mute_in.triggered.connect(lambda: self.window.toggle_input_mute())
+        self.menu.addAction(act_mute_out)
+        self.menu.addAction(act_mute_in)
+        self.menu.addSeparator()
+        act_show = QAction(t("show"), self.menu)
+        act_show.triggered.connect(self.window.show_window)
+        act_quit = QAction(t("quit"), self.menu)
+        act_quit.triggered.connect(self.window.quit_app)
+        self.menu.addAction(act_show)
+        self.menu.addAction(act_quit)
 
     def _on_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:

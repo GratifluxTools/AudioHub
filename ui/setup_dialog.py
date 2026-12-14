@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPu
                                QButtonGroup, QVBoxLayout)
 
 import linux_setup as ls
+from tasks import keep_until_done
 from i18n import t
 
 
@@ -70,7 +71,7 @@ class SetupDialog(QDialog):
         self.btn_install.clicked.connect(self._install)
         self.btn_install.setEnabled(family is not None)
         btn_close = QPushButton("OK")
-        btn_close.clicked.connect(self.accept)
+        btn_close.clicked.connect(self.reject)  # 導入中は閉じられない（reject 側で止める）
         buttons.addStretch()
         buttons.addWidget(self.btn_install)
         buttons.addWidget(btn_close)
@@ -134,9 +135,10 @@ class SetupDialog(QDialog):
         super().done(result)
 
     def _stop_worker(self):
+        # 計算が終わるまで待つと画面が固まるので、動いているスレッドは後始末の一覧に預ける
         worker = getattr(self, "worker", None)
-        if worker is not None and worker.isRunning():
-            worker.wait(15000)
+        if worker is not None:
+            keep_until_done(worker)
 
     def _set_busy(self, busy):
         self.btn_install.setEnabled(not busy and self.family is not None)

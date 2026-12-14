@@ -8,7 +8,7 @@ from audio_backend.base import BackendError
 from dsp_engine import find_ladspa_plugin, RNNOISE_FILE
 from i18n import t
 from routing import input_chain_name
-from ui.common import err_text
+from ui.common import debounced, err_text, slider
 
 
 class InputTab(QWidget):
@@ -54,7 +54,18 @@ class InputTab(QWidget):
         self.latency.setSuffix(" ms")
         self.virtual_note = QLabel()
         self.virtual_note.setWordWrap(True)
+        self.mic_volume = QLabel()
+        self.mic_mute = QCheckBox(t("mute"))
+        self.mic_mute.toggled.connect(self._mic_mute_changed)
+        self.mic_slider = slider(0, 100, 100, None, live=True)
+        self.mic_slider.valueChanged.connect(lambda v: self.mic_volume.setText(f"{v}%"))
+        self.mic_slider.valueChanged.connect(debounced(lambda v: self._mic_volume_changed(v)))
+        mic_row = QHBoxLayout()
+        mic_row.addWidget(self.mic_slider, 1)
+        mic_row.addWidget(self.mic_volume)
+        mic_row.addWidget(self.mic_mute)
         form.addRow(t("input_source"), self.source)
+        form.addRow(t("volume"), mic_row)
         form.addRow("", self.dsp)
         form.addRow(t("gain"), self.gain)
         form.addRow(t("highpass"), self.highpass)
@@ -94,7 +105,7 @@ class InputTab(QWidget):
         self.monitor.clear()
         self.monitor.addItem(t("monitor_none"), "")
         for d in self.win.devices:
-            self.monitor.addItem(d.name, d.device_id)
+            self.monitor.addItem(self.win.display_name(d.device_id, d.name), d.device_id)
 
         keep = self.current_id
         self.list.blockSignals(True)
@@ -126,14 +137,30 @@ class InputTab(QWidget):
         current = self.source.currentData()
         self.source.clear()
         self.source.addItem(t("none"), "")
+        if not getattr(self, "_src_hooked", False):
+            self.source.currentIndexChanged.connect(lambda _i: self._sync_mic_controls())
+            self._src_hooked = True
         try:
             inputs = self.win.backend.list_inputs()
         except BackendError:
             inputs = []
         for d in inputs:
-            self.source.addItem(d.name, d.device_id)
+            self.source.addItem(self.win.display_name(d.device_id, d.name), d.device_id)
         index = self.source.findData(current)
         self.source.setCurrentIndex(max(index, 0))
+
+    def _selected_source(self):
+        return self.source.currentData() or None
+
+    def _mic_volume_changed(self, value):
+        src = self._selected_source()
+        if src:
+            self.win._try(self.win.backend.set_input_volume, src, value / 100, refresh=False)
+
+    def _mic_mute_changed(self, muted):
+        src = self._selected_source()
+        if src:
+            self.win._try(self.win.backend.set_input_mute, src, muted, refresh=False)
 
     def _refresh_enabled(self):
         on = self.dsp.isChecked() and self.dsp.isEnabled()
@@ -149,14 +176,17 @@ class InputTab(QWidget):
 
     def _load(self):
         data = self.win.db.get_input_set(self.current_id) if self.current_id else None
-        editable = [self.source, self.dsp, self.gain, self.highpass, self.ns, self.eq, self.monitor, self.latency]
+        editable = [self.source, self.gain, self.highpass, self.ns, self.eq, self.monitor, self.latency]
         for w in editable:
             w.setEnabled(data is not None)
+        # 処理（DSP）は対応した環境でだけ押せる（未対応の OS では無効のまま）
+        self.dsp.setEnabled(data is not None and self.win.backend.supports_input_dsp)
         if data is None:
             self.dsp.setChecked(False)
             self.virtual_note.setText("")
             return
         self.source.setCurrentIndex(max(self.source.findData(data["source_id"]), 0))
+        self._sync_mic_controls()
         self.dsp.setChecked(data["dsp_enabled"])
         self.gain.setValue(data["gain_db"])
         self.highpass.setValue(int(data["highpass_hz"]))
@@ -165,6 +195,20 @@ class InputTab(QWidget):
         self.monitor.setCurrentIndex(max(self.monitor.findData(data["monitor_target"]), 0))
         self.latency.setValue(data["latency_ms"])
         self._refresh_enabled()
+
+    def _sync_mic_controls(self):
+        """選んだマイクの音量・ミュートを表示する（操作は直接マイクへ送る）。"""
+        src = self._selected_source()
+        device = next((d for d in self.win.inputs if d.device_id == src), None)
+        for w in (self.mic_slider, self.mic_mute):
+            w.blockSignals(True)
+        self.mic_slider.setValue(round(device.volume * 100) if device else 100)
+        self.mic_mute.setChecked(bool(device and device.muted))
+        self.mic_volume.setText(f"{self.mic_slider.value()}%")
+        for w in (self.mic_slider, self.mic_mute):
+            w.blockSignals(False)
+        self.mic_slider.setEnabled(device is not None)
+        self.mic_mute.setEnabled(device is not None)
 
     def _collect(self) -> dict:
         return {"source_id": self.source.currentData() or "",

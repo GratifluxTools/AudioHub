@@ -1,9 +1,11 @@
-"""ミキサータブ：アプリごとの音量・ミュート・出力先（Linux の PulseAudio 互換環境のみ）。"""
+"""ミキサータブ：アプリごとの音量・ミュート・出力先（Linux と Windows の一部）。"""
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QVBoxLayout, QWidget)
 
 from audio_backend.base import BackendError, Unsupported
+from dsp_engine import OUT_EQ_SINK
 from i18n import t
+from routing import SET_SINK_NAME
 from ui.common import clear_layout, scroll_wrap, slider
 
 
@@ -22,6 +24,13 @@ class MixerTab(QWidget):
         self.grid = QGridLayout(self.host)
         root.addWidget(scroll_wrap(self.host), 1)
 
+    def _targets(self):
+        targets = [(self.win.display_name(d.device_id, d.name), d.device_id) for d in self.win.devices
+                   if d.device_id != OUT_EQ_SINK]
+        if self.win.db.active_set_id() is not None:
+            targets.insert(0, (t("mixer_set_entry"), SET_SINK_NAME))
+        return targets
+
     def reload(self):
         clear_layout(self.grid)
         if not self.win.backend.supports_streams:
@@ -35,18 +44,19 @@ class MixerTab(QWidget):
         if not streams:
             self.grid.addWidget(QLabel("—"), 0, 0)
             return
-        outputs = [(d.name, d.device_id) for d in self.win.devices]
+        targets = self._targets()
         for row, s in enumerate(streams):
             self.grid.addWidget(QLabel(s.app_name), row, 0)
-            self.grid.addWidget(slider(0, 100, round(s.volume * 100),
-                                       lambda v, sid=s.stream_id: self._run(self.win.backend.set_stream_volume,
-                                                                            sid, v / 100)), row, 1)
+            vol = slider(0, 100, round(s.volume * 100), None, live=True)
+            vol.valueChanged.connect(lambda v, sid=s.stream_id: self._run(self.win.backend.set_stream_volume,
+                                                                          sid, v / 100))
+            self.grid.addWidget(vol, row, 1)
             mute = QCheckBox(t("mute"))
             mute.setChecked(s.muted)
             mute.toggled.connect(lambda v, sid=s.stream_id: self._run(self.win.backend.set_stream_mute, sid, v))
             self.grid.addWidget(mute, row, 2)
             combo = QComboBox()
-            for name, device_id in outputs:
+            for name, device_id in targets:
                 combo.addItem(name, device_id)
             index = combo.findData(s.sink_id)
             combo.setCurrentIndex(max(index, 0))

@@ -5,8 +5,7 @@ from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, Q
 
 from dsp_engine import (BAND_FREQS, BAND_FREQS_31, DEFAULT_Q, Q_31, auto_preamp, make_bands, resample_gains)
 from i18n import t
-from audio_backend.base import BackendError
-from ui.common import clear_layout, err_text, slider
+from ui.common import clear_layout, err_text, scroll_wrap, slider
 
 MODES = [("eq_mode_10", "10"), ("eq_mode_31", "31"), ("eq_mode_param", "param")]
 
@@ -33,7 +32,8 @@ class EqTab(QWidget):
 
         self.graphic_host = QWidget()
         self.bands_row = QHBoxLayout(self.graphic_host)
-        root.addWidget(self.graphic_host, 1)
+        self.graphic_scroll = scroll_wrap(self.graphic_host)  # 31 バンドは画面幅を超えるので横にスクロールする
+        root.addWidget(self.graphic_scroll, 1)
 
         self.param = QTableWidget(0, 3)
         self.param.setHorizontalHeaderLabels([t("eq_freq"), t("eq_gain"), t("eq_q")])
@@ -64,7 +64,9 @@ class EqTab(QWidget):
         btn_save.clicked.connect(self._save_preset)
         btn_del = QPushButton(t("eq_delete"))
         btn_del.clicked.connect(self._delete_preset)
-        for w in (btn_apply, self.name_edit, btn_save, btn_del):
+        btn_clear = QPushButton(t("eq_clear"))
+        btn_clear.clicked.connect(self._clear)
+        for w in (btn_apply, self.name_edit, btn_save, btn_del, btn_clear):
             bottom.addWidget(w, 1 if w is self.name_edit else 0)
         root.addLayout(bottom)
 
@@ -107,7 +109,7 @@ class EqTab(QWidget):
 
     def _apply_mode_view(self):
         param = self._mode() == "param"
-        self.graphic_host.setVisible(not param)
+        self.graphic_scroll.setVisible(not param)
         self.param.setVisible(param)
         self.param_host.setVisible(param)
         if not param:
@@ -177,13 +179,24 @@ class EqTab(QWidget):
             self._show_bands(preset["bands"])
 
     def _apply(self):
+        """いまの設定を、有効な出力セットの EQ として適用する（再起動が要る時は確認する）。"""
         bands = self._current_bands()
+        name = self.name_edit.text().strip()
+        active = self.win.db.active_set_id()
+        if not name:
+            data = self.win.db.get_set(active) if active is not None else None
+            name = f"{data['name']} EQ" if data else "EQ"
         try:
-            path = self.win.backend.apply_eq(bands, auto_preamp(bands))
-        except BackendError as e:
-            QMessageBox.information(self, "AudioHub", str(e) or t("eq_unsupported"))
+            preset_id = self.win.db.upsert_eq_preset(name, bands, auto_preamp(bands))
+        except ValueError as e:
+            QMessageBox.warning(self, "AudioHub", err_text(e))
             return
-        QMessageBox.information(self, "AudioHub", t("eq_applied", path=path))
+        self.reload()
+        self.win.apply_eq_to_active_set(preset_id)
+
+    def _clear(self):
+        """このセットの EQ を外す。"""
+        self.win.apply_eq_to_active_set(None)
 
     def _save_preset(self):
         bands = self._current_bands()

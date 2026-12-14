@@ -1,5 +1,5 @@
 """画面で共通に使う小さな部品。"""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QScrollArea, QSlider, QWidget
 
 from i18n import t
@@ -37,3 +37,23 @@ def slider(lo: int, hi: int, value: int, on_change=None, vertical=False, live=Fa
     if on_change is not None:
         s.valueChanged.connect(on_change)
     return s
+
+
+def debounced(fn, ms: int = 80):
+    """短い間に何度呼ばれても、最後の値で一回だけ fn を呼ぶ（スライダーの連打でコマンドを乱発しない）。"""
+    timer = QTimer()
+    timer.setSingleShot(True)
+    timer.setInterval(ms)
+    state = {}
+
+    def fire():
+        fn(*state.get("args", ()))
+
+    timer.timeout.connect(fire)
+
+    def call(*args):
+        state["args"] = args
+        timer.start()
+
+    call.timer = timer  # 呼び出し側が持っている間は、タイマーを消されないように
+    return call
