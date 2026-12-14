@@ -1,6 +1,8 @@
 """SQLite の管理。デバイス別名・出力セット・入力セット・EQ プリセット・自動切替ルールを保存し、バックアップを扱う。"""
+import functools
 import json
 import sqlite3
+import threading
 from datetime import datetime, timezone
 
 from dsp_engine import auto_preamp, make_bands, validate_bands
@@ -86,9 +88,11 @@ def _coerce(field, value):
 
 class Database:
     def __init__(self, path: str):
+        self._lock = threading.RLock()  # 別スレッドからの呼び出しを一つずつにする
         self.conn = sqlite3.connect(path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.executescript(SCHEMA)
         self._seed_presets()
         self.conn.commit()
@@ -408,3 +412,17 @@ class Database:
                          int(bool(r.get("enabled", True)))))
                     counts["rules"] += 1
         return counts
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return fn(self, *args, **kwargs)
+    return wrapper
+
+
+# 公開メソッドはすべて、ロックの下で実行する
+for _name, _fn in list(vars(Database).items()):
+    if callable(_fn) and not _name.startswith("_") and _name != "close":
+        setattr(Database, _name, _locked(_fn))

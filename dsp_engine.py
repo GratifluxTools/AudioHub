@@ -129,7 +129,8 @@ def output_eq_conf(bands, preamp_db, target: str) -> str:
         outputs.append(f'"{prev}:Out"')
     return _module("AudioHub EQ", 2, "FL, FR", nodes, links, inputs, outputs,
                    capture=[f'node.name = "{OUT_EQ_SINK}"', "media.class = Audio/Sink"],
-                   playback=[f'node.name = "{OUT_EQ_OUT}"', f'target.object = "{_esc(target)}"'])
+                   playback=[f'node.name = "{OUT_EQ_OUT}"', "node.passive = true",
+                             f'target.object = "{_esc(target)}"'])
 
 
 def input_chain_conf(name: str, source_id: str, params: dict, rnnoise_path=None) -> str:

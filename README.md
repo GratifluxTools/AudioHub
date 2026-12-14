@@ -15,7 +15,7 @@ OS の音声基盤（Windows: WASAPI / Linux: PipeWire・PulseAudio）を使い�
 | EQ（10/31バンド・パラメトリック） | ○（設定ファイル） | 未対応 | 未対応 |
 | 入力（マイク）のモニター | ○ | ○ | 未対応 |
 | 入力の処理（ゲイン・ハイパス・ノイズ抑制・EQ） | ○ | 未対応 | 未対応 |
-| アプリ別ミキサー | ○ | ○ | 未対応 |
+| アプリ別ミキサー（音量・ミュート） | ○ | ○ | ○（出力先の切替は未対応） |
 | 自動切替・ホットキー | ○ | ○ | ○（ホットキーは pynput） |
 
 ## 使い方
@@ -74,7 +74,7 @@ GitHub Actions（`.github/workflows/build.yml`）が、テストと Windows（x6
 - Windows：`%APPDATA%\AudioHub`
 - Linux：`~/.config/audiohub`
 
-環境変数 `AUDIOHUB_DATA_DIR` で変えられます。Linux の EQ と入力処理は、`~/.config/pipewire/pipewire.conf.d/` に設定ファイル（`audiohub-eq.conf`、`audiohub_in_*.conf`）を書き出します。
+環境変数 `AUDIOHUB_DATA_DIR` で変えられます。Linux の EQ と入力処理は、`~/.config/pipewire/pipewire.conf.d/` に設定ファイル（`audiohub-out-eq.conf`、`audiohub_in_*.conf`）を書き出します。
 
 ## 制限事項（正直な状況）
 

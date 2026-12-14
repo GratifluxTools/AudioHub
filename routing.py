@@ -13,6 +13,7 @@ SET_SINK_NAME = "audiohub_set"   # 複数台出力時の仮想出力（ここか
 MAX_BLUETOOTH_PER_SET = 1
 BASE_LATENCY_MS = 20
 INPUT_WAIT_SECONDS = 8
+OUTPUT_WAIT_SECONDS = 15
 
 
 class RoutingError(Exception):
@@ -129,8 +130,25 @@ def set_needs_restart(db, backend, set_id: int) -> bool:
     return backend.conf_pending(OUT_EQ_NAME, _set_eq_text(db, backend, data, target))
 
 
+def _present_outputs(backend) -> set:
+    try:
+        return {d.device_id for d in backend.list_outputs()}
+    except BackendError:
+        return set()
+
+
+def _wait_until(check, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.5)
+    return check()
+
+
 def activate_set(db, backend, registry: RouteRegistry, set_id: int, allow_restart: bool = True) -> dict:
-    """出力セットを適用する。戻り値の restarted は、PipeWire を再起動したかどうか。"""
+    """出力セットを適用する。戻り値の restarted は、PipeWire を再起動したかどうか。
+    再起動した場合は、機器と出力 EQ の出口が現れるのを待ってから接続する。"""
     data = db.get_set(set_id)
     if data is None:
         raise RoutingError("not_found")
@@ -138,8 +156,7 @@ def activate_set(db, backend, registry: RouteRegistry, set_id: int, allow_restar
     if not members:
         raise RoutingError("empty")
     check_members(members, db.connection_types())
-    present = {d.device_id for d in backend.list_outputs()}
-    if any(m["device_id"] not in present for m in members):
+    if any(m["device_id"] not in _present_outputs(backend) for m in members):
         raise RoutingError("device_missing")
 
     target = _set_target(members)
@@ -153,6 +170,11 @@ def activate_set(db, backend, registry: RouteRegistry, set_id: int, allow_restar
         backend.write_conf(OUT_EQ_NAME, text)
         backend.restart_audio_server()
         registry.forget()
+        wanted = {m["device_id"] for m in members}
+        if text is not None:
+            wanted.add(OUT_EQ_SINK)
+        if not _wait_until(lambda: wanted <= _present_outputs(backend), OUTPUT_WAIT_SECONDS):
+            raise RoutingError("output_not_ready")
     if len(members) > 1:
         backend.create_null_sink(SET_SINK_NAME)
         registry.null_sink = True
@@ -258,6 +280,9 @@ def activate_input_set(db, backend, registry: RouteRegistry, set_id: int, allow_
     monitor = f"{input_chain_name(set_id)}_output" if data["dsp_enabled"] else data["source_id"]
     if data["dsp_enabled"] and not _wait_for_input(backend, monitor, INPUT_WAIT_SECONDS):
         raise RoutingError("chain_not_ready")
+    if restarted and target and not _wait_until(lambda: target in _present_outputs(backend),
+                                                OUTPUT_WAIT_SECONDS):
+        raise RoutingError("output_not_ready")
     _link_input(registry, backend, set_id, monitor, target, int(data["latency_ms"]))
     db.set_input_active(set_id)  # 入力は一度に1つだけ有効にする
     return {"monitor_source": monitor, "restarted": restarted}
@@ -280,10 +305,11 @@ def deactivate_input_set(db, backend, registry: RouteRegistry, set_id: int, allo
 
 
 # ---------- 再接続・起動時の復元 ----------
-def relink_all(db, backend, registry: RouteRegistry, exclude=None) -> list:
-    """再起動の後に、有効な出力セットと入力のモニターを張り直す。失敗はエラーコードの一覧で返す。"""
+def relink_all(db, backend, registry: RouteRegistry, exclude=None, include_output=True) -> list:
+    """再起動の後に、接続を張り直す。include_output=False のときは出力セットを触らない
+    （出力セットを適用した直後に呼ぶと、仮想シンクを二重に作ってしまうため）。失敗はエラーコードの一覧で返す。"""
     problems = []
-    active = db.active_set_id()
+    active = db.active_set_id() if include_output else None
     if active is not None:
         try:
             activate_set(db, backend, registry, active, allow_restart=False)

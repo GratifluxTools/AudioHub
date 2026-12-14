@@ -195,3 +195,9 @@ _PAIRS.update({
     "err_eq_unsupported": ("EQ is not supported on this platform.", "このOSでは EQ は未対応です。"),
     "err_not_found": ("(not found)", "（見つかりません）"),
 })
+
+_PAIRS.update({
+    "busy_wait": ("Please wait for the current operation to finish.", "処理中です。終わるまでお待ちください。"),
+    "err_output_not_ready": ("The audio devices did not come back after the restart.",
+                             "再起動後に音声機器が現れませんでした。"),
+})

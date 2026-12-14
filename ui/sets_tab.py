@@ -48,6 +48,9 @@ class SetsTab(QWidget):
         btn_apply.clicked.connect(self._apply)
         right.addWidget(QLabel(t("master")))
         right.addWidget(self.master)
+        self.master_label = QLabel("100%")
+        self.master.valueChanged.connect(lambda v: self.master_label.setText(f"{v}%"))
+        right.addWidget(self.master_label)
         right.addWidget(QLabel(t("eq_preset")))
         right.addWidget(self.preset)
         right.addWidget(scroll_wrap(self.members_host), 1)
@@ -118,7 +121,7 @@ class SetsTab(QWidget):
 
     def _on_select(self, current, _previous=None):
         self.current_id = current.data(Qt.ItemDataRole.UserRole) if current else None
-        self._load()
+        self.reload_devices()  # 未接続のメンバーの行も、選んだセットに合わせて作り直す
 
     def _load(self):
         data = self.win.db.get_set(self.current_id) if self.current_id else None

@@ -39,9 +39,10 @@ def slider(lo: int, hi: int, value: int, on_change=None, vertical=False, live=Fa
     return s
 
 
-def debounced(fn, ms: int = 80):
-    """短い間に何度呼ばれても、最後の値で一回だけ fn を呼ぶ（スライダーの連打でコマンドを乱発しない）。"""
-    timer = QTimer()
+def debounced(fn, ms: int = 80, parent=None):
+    """短い間に何度呼ばれても、最後の値で一回だけ fn を呼ぶ（スライダーの連打でコマンドを乱発しない）。
+    parent を渡すと、そのウィジェットが破棄された時にタイマーも止まる。"""
+    timer = QTimer(parent)
     timer.setSingleShot(True)
     timer.setInterval(ms)
     state = {}

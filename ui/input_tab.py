@@ -59,7 +59,7 @@ class InputTab(QWidget):
         self.mic_mute.toggled.connect(self._mic_mute_changed)
         self.mic_slider = slider(0, 100, 100, None, live=True)
         self.mic_slider.valueChanged.connect(lambda v: self.mic_volume.setText(f"{v}%"))
-        self.mic_slider.valueChanged.connect(debounced(lambda v: self._mic_volume_changed(v)))
+        self.mic_slider.valueChanged.connect(debounced(lambda v: self._mic_volume_changed(v), parent=self))
         mic_row = QHBoxLayout()
         mic_row.addWidget(self.mic_slider, 1)
         mic_row.addWidget(self.mic_volume)
@@ -250,7 +250,10 @@ class InputTab(QWidget):
             return
         if QMessageBox.question(self, "AudioHub", t("confirm_delete_set")) != QMessageBox.StandardButton.Yes:
             return
-        self.win.deactivate_input_set_id(self.current_id, quiet=True)
+        # 先に停止する。PipeWire の再起動を断られたら、削除しない（仮想マイクだけ残るのを防ぐ）
+        if self.win.deactivate_input_set_id(self.current_id, quiet=True) is False:
+            return
+        self.win.db.delete_rules_for_set("input", self.current_id)
         self.win.db.delete_input_set(self.current_id)
         self.current_id = None
         self.reload()

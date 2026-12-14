@@ -2,7 +2,13 @@
 Qt の QLocalServer（Windows は名前付きパイプ、Linux は UNIX ソケット）を使う。"""
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-SERVER_NAME = "AudioHub.SingleInstance"
+import getpass
+
+try:
+    _USER = getpass.getuser()
+except Exception:  # ユーザー名が取れない環境でも動くように
+    _USER = "user"
+SERVER_NAME = f"AudioHub.SingleInstance.{_USER}"
 
 
 def notify_running_instance(timeout_ms: int = 500) -> bool:

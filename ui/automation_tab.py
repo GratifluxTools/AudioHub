@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
+from dsp_engine import OUT_EQ_SINK
 from hotkey_syntax import valid_hotkey
 from hotkeys import HotkeyManager
 from i18n import t
@@ -70,6 +71,8 @@ class AutomationTab(QWidget):
     def reload(self):
         self.trigger.clear()
         for d in list(self.win.devices) + list(self.win.inputs):
+            if d.device_id == OUT_EQ_SINK:
+                continue
             self.trigger.addItem(self.win.display_name(d.device_id, d.name), d.device_id)
         self.target.clear()
         for s in self.win.db.list_sets():

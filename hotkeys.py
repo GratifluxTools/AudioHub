@@ -21,19 +21,24 @@ class HotkeyManager(QObject):
         except Exception:  # Linux の Wayland などでは import 時に失敗することがある
             return False
 
-    def start(self, bindings: dict) -> None:
-        """bindings: {"<ctrl>+<alt>+1": {"action": "apply_set", "arg": 3}, ...}"""
+    def start(self, bindings: dict) -> list:
+        """bindings: {"<ctrl>+<alt>+1": {"action": "apply_set", "arg": 3}, ...}
+        書式の誤ったものは登録せず、その一覧を返す（有効なものだけ動かす）。"""
+        from hotkey_syntax import valid_hotkey
         self.stop()
-        if not bindings:
-            return
+        invalid = [c for c in bindings if not valid_hotkey(c)]
+        valid = {c: b for c, b in bindings.items() if c not in invalid}
+        if not valid:
+            return invalid
         from pynput import keyboard
 
         def make(action, arg):
             return lambda: self.triggered.emit(action, arg)
 
-        mapping = {combo: make(b["action"], b.get("arg")) for combo, b in bindings.items()}
+        mapping = {combo: make(b["action"], b.get("arg")) for combo, b in valid.items()}
         self._listener = keyboard.GlobalHotKeys(mapping)
         self._listener.start()
+        return invalid
 
     def stop(self) -> None:
         if self._listener is not None:

@@ -84,6 +84,8 @@ class SetupDialog(QDialog):
             self.worker.start()
 
     def _on_size(self, key, sizes):
+        if getattr(self, "_closed", False):
+            return
         label = self.size_labels.get(key)
         if label is None:
             return
@@ -135,7 +137,9 @@ class SetupDialog(QDialog):
         super().done(result)
 
     def _stop_worker(self):
-        # 計算が終わるまで待つと画面が固まるので、動いているスレッドは後始末の一覧に預ける
+        # 計算が終わるまで待つと画面が固まるので、動いているスレッドは後始末の一覧に預ける。
+        # 結果の受け取りは先に切る（閉じた後に、消えたラベルへ書き込まないように）
+        self._closed = True  # 以後の結果は受け取らない（画面の部品はもう無いかもしれないため）
         worker = getattr(self, "worker", None)
         if worker is not None:
             keep_until_done(worker)

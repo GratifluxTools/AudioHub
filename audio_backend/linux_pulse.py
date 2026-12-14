@@ -153,15 +153,25 @@ class LinuxPulseBackend(AudioBackend):
     supports_links = True
     supports_streams = True
 
+    def __init__(self):
+        self._channels = {}  # 機器名 -> チャンネル数（一覧の取得時に覚える）
+
     def list_outputs(self):
         check_pactl_version()
         default_name = run_pactl("get-default-sink").strip()
-        return parse_pactl_sinks(run_pactl("-f", "json", "list", "sinks"), default_name)
+        sinks_json = run_pactl("-f", "json", "list", "sinks")
+        for s in json.loads(sinks_json or "[]"):
+            if s.get("name"):
+                self._channels[s["name"]] = max(1, len(s.get("volume", {})))
+        return parse_pactl_sinks(sinks_json, default_name)
 
     def _channel_count(self, device_id: str) -> int:
+        if device_id in self._channels:
+            return self._channels[device_id]
         for s in json.loads(run_pactl("-f", "json", "list", "sinks") or "[]"):
             if s.get("name") == device_id:
-                return max(1, len(s.get("volume", {})))
+                self._channels[device_id] = max(1, len(s.get("volume", {})))
+                return self._channels[device_id]
         return 2
 
     def set_volume(self, device_id, volume):

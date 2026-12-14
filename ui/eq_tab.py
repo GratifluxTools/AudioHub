@@ -165,18 +165,36 @@ class EqTab(QWidget):
         self.preamp_label.setText(f"{t('eq_preamp')}: {value:+.1f} dB")
 
     # ---------- プリセット ----------
-    def reload(self):
+    def _fill_presets(self, select_id=None):
+        """プリセット一覧を作り直す。select_id を選んだ状態にする（適用・保存の後に Flat へ戻らないように）。"""
+        self.preset.blockSignals(True)
         self.preset.clear()
         for p in self.win.db.list_eq_presets():
             label = p["name"] if p["is_builtin"] else f"{p['name']} *"
             self.preset.addItem(label, p["preset_id"])
+        index = self.preset.findData(select_id) if select_id is not None else 0
+        self.preset.setCurrentIndex(max(index, 0))
+        self.preset.blockSignals(False)
+
+    def reload(self):
+        self._fill_presets()
         if self.preset.count():
             self._load_selected(0)
 
+    def _set_mode(self, value: str):
+        self.mode.setCurrentIndex(max(self.mode.findData(value), 0))
+        self._active_mode = value
+        self._apply_mode_view()
+
     def _load_selected(self, index: int):
         preset = self.win.db.get_eq_preset(self.preset.itemData(index))
-        if preset is not None:
-            self._show_bands(preset["bands"])
+        if preset is None:
+            return
+        n = str(len(preset["bands"]))
+        # 31 バンドや 10 バンドのプリセットは、その形に表示を合わせる（パラメトリックの表示は保つ）
+        if self._active_mode != "param" and n in ("10", "31") and n != self._active_mode:
+            self._set_mode(n)
+        self._show_bands(preset["bands"])
 
     def _apply(self):
         """いまの設定を、有効な出力セットの EQ として適用する（再起動が要る時は確認する）。"""
@@ -191,7 +209,7 @@ class EqTab(QWidget):
         except ValueError as e:
             QMessageBox.warning(self, "AudioHub", err_text(e))
             return
-        self.reload()
+        self._fill_presets(preset_id)
         self.win.apply_eq_to_active_set(preset_id)
 
     def _clear(self):
@@ -201,13 +219,14 @@ class EqTab(QWidget):
     def _save_preset(self):
         bands = self._current_bands()
         try:
-            self.win.db.save_eq_preset(self.name_edit.text(), bands, auto_preamp(bands))
+            new_id = self.win.db.upsert_eq_preset(self.name_edit.text(), bands, auto_preamp(bands))
         except ValueError as e:
             QMessageBox.warning(self, "AudioHub", err_text(e))
             return
         self.name_edit.clear()
-        self.reload()
+        self._fill_presets(new_id)
         self.win.sets_tab.reload()
+        self.win.input_tab.reload()  # 入力タブの EQ プリセット一覧も新しくする
 
     def _delete_preset(self):
         preset_id = self.preset.currentData()
@@ -216,5 +235,7 @@ class EqTab(QWidget):
         if not self.win.db.delete_eq_preset(preset_id):
             QMessageBox.warning(self, "AudioHub", t("eq_builtin_delete"))
             return
+        self._fill_presets()
         self.reload()
         self.win.sets_tab.reload()
+        self.win.input_tab.reload()

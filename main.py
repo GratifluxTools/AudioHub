@@ -19,7 +19,8 @@ from config import Config, data_dir, resource_path
 from db import Database
 from hotkeys import HotkeyManager
 from i18n import set_language, t
-from routing import (RouteRegistry, RoutingError, activate_input_set, activate_set, apply_device_levels,
+from dsp_engine import OUT_EQ_SINK
+from routing import (SET_SINK_NAME, RouteRegistry, RoutingError, activate_input_set, activate_set, apply_device_levels,
                      deactivate_input_set, input_needs_restart, input_stop_needs_restart, relink_all,
                      restore_session, set_needs_restart)
 from single_instance import notify_running_instance, start_server
@@ -217,11 +218,32 @@ class MainWindow(QMainWindow):
         self._try(self.backend.toggle_default_input_mute, refresh=False)
 
     # ---------- セット ----------
-    def _after_restart(self):
-        """PipeWire を再起動した後、有効な出力・入力の接続を張り直す。"""
-        self._report(self.busy_call(t("applying"), relink_all, self.db, self.backend, self.registry))
+    def _after_restart(self, include_output=True):
+        """PipeWire を再起動した後、接続を張り直す。出力セットを適用した直後は include_output=False
+        （出力は適用の中で張り直し済み。二重に作らないため）。"""
+        self._report(self.busy_call(t("applying"), lambda: relink_all(
+            self.db, self.backend, self.registry, include_output=include_output)))
+
+    def _busy_guard(self) -> bool:
+        """別の処理の途中なら、操作を受け付けない（ホットキーやトレイからの再入を防ぐ）。"""
+        if self.busy:
+            self.notify(t("busy_wait"))
+            return True
+        return False
+
+    def active_output_sink(self):
+        """今の出力セットが実際に使っている出力の名前（EQ があれば EQ の入口）。無ければ None。"""
+        set_id = self.db.active_set_id()
+        data = self.db.get_set(set_id) if set_id is not None else None
+        if not data or not data["members"]:
+            return None
+        if data["eq_preset_id"]:
+            return OUT_EQ_SINK
+        return SET_SINK_NAME if len(data["members"]) > 1 else data["members"][0]["device_id"]
 
     def apply_set_id(self, set_id, automated=False) -> bool:
+        if self._busy_guard():
+            return False
         try:
             if set_needs_restart(self.db, self.backend, set_id):
                 if automated:
@@ -237,13 +259,15 @@ class MainWindow(QMainWindow):
                 self.notify(err_text(e))
             return False
         if result["restarted"]:
-            self._after_restart()
+            self._after_restart(include_output=False)  # 出力は適用の中で張り直し済み
         self.notify(t("active_set", name=self.db.get_set(set_id)["name"]))
         self.sets_tab.reload()
         return True
 
     def apply_eq_to_active_set(self, preset_id) -> bool:
         """EQ はセットに属する。有効なセットの EQ を差し替えて、適用し直す。"""
+        if self._busy_guard():
+            return False
         set_id = self.db.active_set_id()
         if set_id is None:
             QMessageBox.information(self, "AudioHub", t("eq_need_set"))
@@ -254,6 +278,8 @@ class MainWindow(QMainWindow):
 
     # ---------- 入力 ----------
     def apply_input_set_id(self, set_id, automated=False) -> bool:
+        if self._busy_guard():
+            return False
         try:
             if input_needs_restart(self.db, self.backend, set_id):
                 if automated:
@@ -274,20 +300,24 @@ class MainWindow(QMainWindow):
         self.input_tab.reload()
         return True
 
-    def deactivate_input_set_id(self, set_id, quiet=False):
+    def deactivate_input_set_id(self, set_id, quiet=False) -> bool:
+        """入力セットを止める。成功（または止める必要がない）なら True。確認で「いいえ」・失敗なら False。"""
+        if self._busy_guard():
+            return False
         try:
             if input_stop_needs_restart(self.backend, set_id) and not self._confirm(t("confirm_restart_pipewire")):
-                return
+                return False
             result = self.busy_call(t("applying"), deactivate_input_set, self.db, self.backend, self.registry,
                                     set_id, True)
             if result["restarted"]:
                 self._after_restart()
         except (RoutingError, BackendError) as e:
             QMessageBox.warning(self, "AudioHub", err_text(e))
-            return
+            return False
         if not quiet:
             self.notify(t("input_stopped"))
         self.input_tab.reload()
+        return True
 
     def restore_session(self):
         problems = self.busy_call(t("applying"), restore_session, self.db, self.backend, self.registry)
@@ -321,9 +351,12 @@ class MainWindow(QMainWindow):
         if not HotkeyManager.available():
             return
         try:
-            self.hotkeys.start(self.config.hotkeys)
+            invalid = self.hotkeys.start(self.config.hotkeys)
         except Exception as e:
             self.notify(str(e))
+            return
+        if invalid:
+            self.notify(t("hotkey_invalid_saved", keys=", ".join(invalid)))
 
     def _on_hotkey(self, action, arg):
         if action == "apply_set":
@@ -366,6 +399,9 @@ class MainWindow(QMainWindow):
 
 
 def main() -> int:
+    if sys.platform == "win32":
+        import comtypes
+        comtypes.CoInitialize()  # 画面のスレッドでも COM を使えるように
     app = QApplication(sys.argv)
     app.setApplicationName("AudioHub")
     app.setWindowIcon(QIcon(resource_path("assets", "icon.png")))

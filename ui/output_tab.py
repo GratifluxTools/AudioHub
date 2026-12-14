@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QVBoxLayout, QWidget)
 
+from dsp_engine import OUT_EQ_SINK
 from i18n import t
 from ui.common import clear_layout, debounced, scroll_wrap, slider
 
@@ -36,6 +37,8 @@ class OutputTab(QWidget):
             self.list_layout.addWidget(QLabel(t("no_devices")))
             return
         for d in self.win.devices:
+            if d.device_id == OUT_EQ_SINK:  # 出力 EQ の入口は内部用（既定の出力を切り替えると経由する）
+                continue
             self.list_layout.addWidget(self._row(d))
 
     def _row(self, d) -> QGroupBox:
@@ -47,7 +50,7 @@ class OutputTab(QWidget):
         # 音量
         vol_text = QLabel(f"{round(d.volume * 100)}%")
         vol = slider(0, 100, round(d.volume * 100), None, live=True)
-        push_vol = debounced(lambda v, did=d.device_id: self.win.set_device_levels(did, volume=v / 100))
+        push_vol = debounced(lambda v, did=d.device_id: self.win.set_device_levels(did, volume=v / 100), parent=self)
         vol.valueChanged.connect(lambda v, lab=vol_text: lab.setText(f"{v}%"))
         vol.valueChanged.connect(push_vol)
         grid.addWidget(QLabel(t("volume")), 1, 0)
@@ -61,7 +64,7 @@ class OutputTab(QWidget):
         # バランス（中央 0）
         bal_text = QLabel(balance_text(d.balance))
         bal = slider(-100, 100, round(d.balance * 100), None, live=True)
-        push_bal = debounced(lambda v, did=d.device_id: self.win.set_device_levels(did, balance=v / 100))
+        push_bal = debounced(lambda v, did=d.device_id: self.win.set_device_levels(did, balance=v / 100), parent=self)
         bal.valueChanged.connect(lambda v, lab=bal_text: lab.setText(balance_text(v / 100)))
         bal.valueChanged.connect(push_bal)
         reset = QPushButton(t("balance_reset"))

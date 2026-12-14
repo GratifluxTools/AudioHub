@@ -109,42 +109,10 @@ def test_valid_hotkeys(combo):
     assert valid_hotkey(combo)
 
 
-@pytest.mark.parametrize("combo", ["Ctrl+Alt+1", "ctrl+alt+1", "", "<ctrl>+", "<<ctrl>>+a"])
+@pytest.mark.parametrize("combo", ["Ctrl+Alt+1", "ctrl+alt+1", "", "<ctrl>+", "<<ctrl>>+a",
+                                    "a", "1", "<ctrl>", "<f13>x"])
 def test_invalid_hotkeys(combo):
     assert not valid_hotkey(combo)
-
-
-# ---- Windows：出力一覧にマイクを混ぜない、名前が無くても落ちない ----
-class _Dev:
-    def __init__(self, id, name, flow, state="Active"):
-        self.id = id
-        self.FriendlyName = name
-        self.flow = flow
-        self.state = state
-
-
-def test_windows_output_list_excludes_capture(monkeypatch):
-    from audio_backend import windows_wasapi as w
-    devices = [_Dev("spk", "Speakers", "eRender"), _Dev("mic", "Microphone", "eCapture"),
-               _Dev("x", None, "eRender")]
-    monkeypatch.setattr(w, "_pycaw", lambda: (types.SimpleNamespace(GetAllDevices=lambda: devices), None))
-    be = w.WindowsBackend()
-    monkeypatch.setattr(be, "_default_id", lambda: "spk")
-    monkeypatch.setattr(be, "_endpoint", lambda: types.SimpleNamespace(
-        GetMasterVolumeLevelScalar=lambda: 0.5, GetMute=lambda: 0))
-    outputs = be.list_outputs()
-    assert [d.device_id for d in outputs] == ["spk", "x"]
-    assert outputs[1].name == "x"  # 名前が無い時は ID で代用
-
-
-def test_windows_inputs_only_capture(monkeypatch):
-    from audio_backend import windows_wasapi as w
-    devices = [_Dev("spk", "Speakers", "eRender"), _Dev("mic", "Microphone", "eCapture")]
-    monkeypatch.setattr(w, "_pycaw", lambda: (types.SimpleNamespace(
-        GetAllDevices=lambda: devices,
-        GetMicrophone=lambda: types.SimpleNamespace(GetId=lambda: "mic")), None))
-    inputs = w.WindowsBackend().list_inputs()
-    assert [d.device_id for d in inputs] == ["mic"] and inputs[0].is_default
 
 
 # ---- 関連の削除：セットを消したら、そのセットを指すルールも消える ----
