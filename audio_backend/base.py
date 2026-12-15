@@ -47,14 +47,29 @@ class AppStream:
 
 class AudioBackend(ABC):
     name = "base"
-    supports_links = False      # 同時出力・入力モニター（ループバック）
-    supports_streams = False    # アプリ別ミキサー
+    supports_links = False         # 同時出力・入力モニター（ループバック）
+    supports_streams = False       # アプリ別ミキサー（一覧・音量・ミュート）
     supports_eq = False
-    supports_input_dsp = False  # 入力の処理チェーン
+    supports_input_dsp = False     # 入力の処理チェーン
+    # 以下は画面の表示を決める「できること」。False の操作は画面で無効にし、理由を示す
+    supports_device_volume = False # 任意の出力機器の音量・ミュート
+    supports_balance = False       # 左右バランス
+    supports_input_volume = False  # 入力機器（マイク）の音量・ミュート
+    supports_set_default = False   # 既定の出力の切替
+    supports_stream_move = False   # アプリの出力先の切替
 
     # ---- 出力 ----
     @abstractmethod
     def list_outputs(self) -> list: ...
+
+    def device_ids(self) -> tuple:
+        """機器の増減を軽く調べるための ID の並び（既定の実装は一覧を取って作る）。"""
+        ids = [d.device_id for d in self.list_outputs()]
+        try:
+            ids += [d.device_id for d in self.list_inputs()]
+        except BackendError:
+            pass
+        return tuple(sorted(ids))
 
     @abstractmethod
     def set_volume(self, device_id: str, volume: float) -> None: ...
@@ -141,6 +156,11 @@ class MemoryBackend(AudioBackend):
     supports_streams = True
     supports_eq = True
     supports_input_dsp = True
+    supports_device_volume = True
+    supports_balance = True
+    supports_input_volume = True
+    supports_set_default = True
+    supports_stream_move = True
 
     def __init__(self, devices=None, inputs=None, streams=None, rnnoise=None):
         self.devices = {d.device_id: d for d in (devices or [])}

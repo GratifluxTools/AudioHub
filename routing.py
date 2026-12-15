@@ -159,6 +159,8 @@ def activate_set(db, backend, registry: RouteRegistry, set_id: int, allow_restar
     if any(m["device_id"] not in _present_outputs(backend) for m in members):
         raise RoutingError("device_missing")
 
+    if len(members) > 1 and not backend.supports_links:
+        raise RoutingError("multi_unsupported")
     target = _set_target(members)
     text = _set_eq_text(db, backend, data, target)
     restart = backend.conf_pending(OUT_EQ_NAME, text)
@@ -186,9 +188,12 @@ def activate_set(db, backend, registry: RouteRegistry, set_id: int, allow_restar
         apply_device_levels(backend, m["device_id"],
                             effective_volume(data["master_volume"], m["volume"]), float(m.get("balance", 0)))
         backend.set_mute(m["device_id"], bool(m["is_muted"]))
-    backend.set_default(OUT_EQ_SINK if text is not None else target)
+    switched = False
+    if backend.supports_set_default:
+        backend.set_default(OUT_EQ_SINK if text is not None else target)
+        switched = True
     db.set_active(set_id)
-    return {"restarted": restart}
+    return {"restarted": restart, "default_switched": switched}
 
 
 # ---------- 入力セット ----------
@@ -239,13 +244,22 @@ def input_stop_needs_restart(backend, set_id: int) -> bool:
     return backend.conf_pending(input_chain_name(set_id), None)
 
 
-def _wait_for_input(backend, source_id: str, timeout: float) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if source_id in {d.device_id for d in backend.list_inputs()}:
-            return True
-        time.sleep(0.5)
-    return False
+def _present_inputs(backend) -> set:
+    """再起動直後は pactl が接続を拒否することがあるので、失敗は「まだ無い」として扱う。"""
+    try:
+        return {d.device_id for d in backend.list_inputs()}
+    except BackendError:
+        return set()
+
+
+def _active_outputs_ready(db, backend) -> bool:
+    """有効な出力セットの機器が、すべて戻っているか。"""
+    set_id = db.active_set_id()
+    if set_id is None:
+        return True
+    data = db.get_set(set_id)
+    wanted = {m["device_id"] for m in (data["members"] if data else [])}
+    return wanted <= _present_outputs(backend)
 
 
 def _link_input(registry, backend, set_id, monitor, target, latency):
@@ -278,10 +292,10 @@ def activate_input_set(db, backend, registry: RouteRegistry, set_id: int, allow_
         registry.forget()
         restarted = True
     monitor = f"{input_chain_name(set_id)}_output" if data["dsp_enabled"] else data["source_id"]
-    if data["dsp_enabled"] and not _wait_for_input(backend, monitor, INPUT_WAIT_SECONDS):
+    if data["dsp_enabled"] and not _wait_until(lambda: monitor in _present_inputs(backend), INPUT_WAIT_SECONDS):
         raise RoutingError("chain_not_ready")
-    if restarted and target and not _wait_until(lambda: target in _present_outputs(backend),
-                                                OUTPUT_WAIT_SECONDS):
+    if restarted and not _wait_until(lambda: _active_outputs_ready(db, backend)
+                                     and (not target or target in _present_outputs(backend)), OUTPUT_WAIT_SECONDS):
         raise RoutingError("output_not_ready")
     _link_input(registry, backend, set_id, monitor, target, int(data["latency_ms"]))
     db.set_input_active(set_id)  # 入力は一度に1つだけ有効にする
@@ -299,6 +313,9 @@ def deactivate_input_set(db, backend, registry: RouteRegistry, set_id: int, allo
         backend.restart_audio_server()
         registry.forget()
         restarted = True
+        # 出力セットの機器が戻るまで待つ（戻る前に張り直すと device_missing になるため）
+        if not _wait_until(lambda: _active_outputs_ready(db, backend), OUTPUT_WAIT_SECONDS):
+            raise RoutingError("output_not_ready")
     if set_id in db.active_input_set_ids():
         db.set_input_active(None)
     return {"restarted": restarted}

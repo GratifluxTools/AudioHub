@@ -1,8 +1,11 @@
-"""Windows の Core Audio（WASAPI）。出力と入力は IMMDeviceEnumerator で方向（Render / Capture）ごとに取得する。
-pycaw は「名前の取得」「セッション（アプリ別）」に使い、方向の判定は COM を直接使う
-（pycaw の GetAllDevices は方向の情報を返さないため）。
-対応: 出力・入力の一覧、既定の出力の音量・ミュート（切替を含む）、アプリ別ミキサー（音量・ミュート）。
-未対応: 既定の出力の切替、個別デバイスの音量、複数台の同時出力、EQ、入力の処理。
+"""Windows の Core Audio（WASAPI）。
+- 出力と入力は IMMDeviceEnumerator で方向（Render / Capture）ごとに取得する。
+- 機器ごとの音量・ミュート・左右バランスは、IMMDeviceEnumerator.GetDevice で機器を開き、
+  IAudioEndpointVolume を使う（既定以外の機器にも効く）。
+- pycaw は「名前」と「アプリ別セッション」に使う（GetAllDevices は方向の情報を返さないため、方向は COM で判定）。
+対応: 出力・入力の一覧、全出力の音量・ミュート・バランス、全入力の音量・ミュート、既定の出力のミュート切替、
+      アプリ別ミキサー（音量・ミュート）。
+未対応: 既定の出力の切替（非公開 API のため）、複数台の同時出力、EQ、入力の処理、アプリの出力先の切替。
 COM の初期化はワーカースレッドごとに tasks.Task が行う。実機での動作は要確認。"""
 from ctypes import POINTER, cast
 
@@ -13,6 +16,11 @@ E_CAPTURE = 1           # 入力
 E_CONSOLE = 0           # 通常の用途（既定の役割）
 DEVICE_STATE_ACTIVE = 0x1
 MMDEVICE_ENUMERATOR = "{BCDE0395-E52F-467C-8E3D-C4579291692E}"
+
+WIRED_HINTS = ("usb", "hdmi", "displayport", "realtek", "speaker", "headphone", "headset", "line",
+               "dac", "microphone", "スピーカー", "ヘッドホン", "マイク")
+BLUETOOTH_HINTS = ("bluetooth", "hands-free", "airpods", "buds")
+VIRTUAL_HINTS = ("virtual", "vb-audio", "cable", "voicemeeter")
 
 
 def _pycaw():
@@ -53,26 +61,63 @@ def friendly_names() -> dict:
         return {}
 
 
-def _guess_connection(name: str) -> str:
+def _endpoint_volume(device_id: str):
+    """機器（出力でも入力でも）の IAudioEndpointVolume。"""
+    from comtypes import CLSCTX_ALL
+    _, IAudioEndpointVolume, _ = _pycaw()
+    try:
+        device = _enumerator().GetDevice(device_id)
+    except Exception as e:
+        raise BackendError(f"機器が見つかりません: {device_id}") from e
+    interface = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+    return cast(interface, POINTER(IAudioEndpointVolume))
+
+
+def read_levels(endpoint):
+    """(音量, バランス, ミュート) を読む。バランスは左右の差（左が小さいほど負）。"""
+    count = endpoint.GetChannelCount()
+    if count >= 2:
+        left = float(endpoint.GetChannelVolumeLevelScalar(0))
+        right = float(endpoint.GetChannelVolumeLevelScalar(1))
+        volume = max(left, right)
+        balance = (right - left) / volume if volume > 0 else 0.0
+    else:
+        volume = float(endpoint.GetMasterVolumeLevelScalar())
+        balance = 0.0
+    return clamp01(volume), round(balance, 3), bool(endpoint.GetMute())
+
+
+def connection_kind(name: str) -> str:
+    """名前から接続の種類を推定する（判定できなければ unknown）。"""
     lowered = str(name or "").lower()
-    if "bluetooth" in lowered or "hands-free" in lowered:
+    if any(h in lowered for h in BLUETOOTH_HINTS):
         return "bluetooth"
+    if any(h in lowered for h in VIRTUAL_HINTS):
+        return "virtual"
+    if any(h in lowered for h in WIRED_HINTS):
+        return "wired"
     return "unknown"
 
 
 class WindowsBackend(AudioBackend):
     name = "wasapi"
     supports_streams = True
+    supports_device_volume = True
+    supports_balance = True
+    supports_input_volume = True
 
-    def _default_endpoint(self):
-        from comtypes import CLSCTX_ALL
-        _, IAudioEndpointVolume, _ = _pycaw()
+    def _default_render(self) -> str:
+        device = default_id(E_RENDER)
+        if device is None:
+            raise BackendError("既定の出力デバイスが見つかりません。サウンドの設定でスピーカーを有効にしてください。")
+        return device
+
+    def _with_levels(self, device_id, default_flag):
         try:
-            device = _enumerator().GetDefaultAudioEndpoint(E_RENDER, E_CONSOLE)
-        except Exception as e:
-            raise BackendError("既定の出力デバイスが見つかりません。サウンドの設定でスピーカーを有効にしてください。") from e
-        interface = device.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        return cast(interface, POINTER(IAudioEndpointVolume))
+            volume, balance, muted = read_levels(_endpoint_volume(device_id))
+        except Exception:  # 一つの機器が読めなくても、一覧全体は出す
+            volume, balance, muted = 1.0, 0.0, False
+        return volume, balance, muted
 
     def list_outputs(self):
         try:
@@ -80,24 +125,14 @@ class WindowsBackend(AudioBackend):
         except Exception as e:
             raise BackendError(f"出力デバイスの一覧を取得できません: {e}") from e
         default = default_id(E_RENDER)
-        level, muted = 1.0, False
-        if default is not None:
-            try:
-                endpoint = self._default_endpoint()
-                level = float(endpoint.GetMasterVolumeLevelScalar())
-                muted = bool(endpoint.GetMute())
-            except Exception:
-                pass
         names = friendly_names()
         result = []
         for device_id in ids:
             name = names.get(device_id, device_id)
-            is_default = device_id == default
-            result.append(OutputDevice(
-                device_id=device_id, name=name, connection_type=_guess_connection(name),
-                is_default=is_default,
-                volume=level if is_default else 1.0,
-                muted=muted if is_default else False))
+            volume, balance, muted = self._with_levels(device_id, device_id == default)
+            result.append(OutputDevice(device_id=device_id, name=name, connection_type=connection_kind(name),
+                                       is_default=(device_id == default), volume=volume,
+                                       muted=muted, balance=balance))
         return result
 
     def list_inputs(self):
@@ -107,21 +142,47 @@ class WindowsBackend(AudioBackend):
             raise BackendError(f"入力デバイスの一覧を取得できません: {e}") from e
         default = default_id(E_CAPTURE)
         names = friendly_names()
-        return [OutputDevice(device_id=i, name=names.get(i, i), connection_type=_guess_connection(names.get(i, i)),
-                             is_default=(i == default)) for i in ids]
+        result = []
+        for device_id in ids:
+            name = names.get(device_id, device_id)
+            volume, _balance, muted = self._with_levels(device_id, False)
+            result.append(OutputDevice(device_id=device_id, name=name, connection_type=connection_kind(name),
+                                       is_default=(device_id == default), volume=volume, muted=muted))
+        return result
 
+    def device_ids(self) -> tuple:
+        # 変化の検知だけなら、ID の比較で足りる（名前や音量を毎回読まない）
+        return tuple(sorted(endpoint_ids(E_RENDER) + endpoint_ids(E_CAPTURE)))
+
+    # ---- 機器ごとの音量・ミュート・バランス ----
     def set_volume(self, device_id, volume):
-        if device_id != default_id(E_RENDER):
-            raise Unsupported("Windows では既定の出力だけ音量を変えられます。")
-        self._default_endpoint().SetMasterVolumeLevelScalar(clamp01(volume), None)
+        _endpoint_volume(device_id).SetMasterVolumeLevelScalar(clamp01(volume), None)
 
     def set_mute(self, device_id, muted):
-        if device_id != default_id(E_RENDER):
-            raise Unsupported("Windows では既定の出力だけミュートを切り替えられます。")
-        self._default_endpoint().SetMute(1 if muted else 0, None)
+        _endpoint_volume(device_id).SetMute(1 if muted else 0, None)
+
+    def set_channel_volumes(self, device_id, left, right):
+        endpoint = _endpoint_volume(device_id)
+        count = endpoint.GetChannelCount()
+        for ch in range(count):
+            level = left if ch == 0 else right if ch == 1 else max(left, right)
+            endpoint.SetChannelVolumeLevelScalar(ch, clamp01(level), None)
 
     def toggle_default_output_mute(self):
-        endpoint = self._default_endpoint()
+        endpoint = _endpoint_volume(self._default_render())
+        endpoint.SetMute(0 if endpoint.GetMute() else 1, None)
+
+    def set_input_volume(self, device_id, volume):
+        _endpoint_volume(device_id).SetMasterVolumeLevelScalar(clamp01(volume), None)
+
+    def set_input_mute(self, device_id, muted):
+        _endpoint_volume(device_id).SetMute(1 if muted else 0, None)
+
+    def toggle_default_input_mute(self):
+        device = default_id(E_CAPTURE)
+        if device is None:
+            raise BackendError("既定のマイクが見つかりません。")
+        endpoint = _endpoint_volume(device)
         endpoint.SetMute(0 if endpoint.GetMute() else 1, None)
 
     # ---- アプリ別ミキサー（セッション単位・プロセス ID で識別） ----

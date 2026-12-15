@@ -3,7 +3,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QTableWidget, QVBoxLayout, QWidget)
 
-from dsp_engine import (BAND_FREQS, BAND_FREQS_31, DEFAULT_Q, Q_31, auto_preamp, make_bands, resample_gains)
+from dsp_engine import (BAND_FREQS, BAND_FREQS_31, DEFAULT_Q, Q_31, auto_preamp, detect_mode, make_bands,
+                        resample_gains)
 from i18n import t
 from ui.common import clear_layout, err_text, scroll_wrap, slider
 
@@ -29,6 +30,12 @@ class EqTab(QWidget):
         top.addWidget(self.preset, 1)
         top.addWidget(self.mode)
         root.addLayout(top)
+        self.banner = QLabel()
+        self.banner.setWordWrap(True)
+        self.active_label = QLabel()
+        self.active_label.setWordWrap(True)
+        root.addWidget(self.banner)
+        root.addWidget(self.active_label)
 
         self.graphic_host = QWidget()
         self.bands_row = QHBoxLayout(self.graphic_host)
@@ -180,6 +187,8 @@ class EqTab(QWidget):
         self._fill_presets()
         if self.preset.count():
             self._load_selected(0)
+        self._update_active_label()
+        self._apply_support()
 
     def _set_mode(self, value: str):
         self.mode.setCurrentIndex(max(self.mode.findData(value), 0))
@@ -190,11 +199,24 @@ class EqTab(QWidget):
         preset = self.win.db.get_eq_preset(self.preset.itemData(index))
         if preset is None:
             return
-        n = str(len(preset["bands"]))
-        # 31 バンドや 10 バンドのプリセットは、その形に表示を合わせる（パラメトリックの表示は保つ）
-        if self._active_mode != "param" and n in ("10", "31") and n != self._active_mode:
-            self._set_mode(n)
+        desired = detect_mode(preset["bands"])  # 標準配置でなければパラメトリックで表示する
+        if desired != self._active_mode:
+            self._set_mode(desired)
         self._show_bands(preset["bands"])
+
+    def _update_active_label(self):
+        active = self.win.db.active_set_id()
+        data = self.win.db.get_set(active) if active is not None else None
+        self.active_label.setText(t("eq_target", name=data["name"]) if data else t("eq_need_set_hint"))
+
+    def _apply_support(self):
+        """この環境で EQ が使えなければ、操作を止めて理由を出す。"""
+        ok = self.win.backend.supports_eq
+        self.banner.setText("" if ok else t("eq_unsupported_here"))
+        for w in (self.mode, self.preset, self.graphic_scroll, self.param, self.name_edit):
+            w.setEnabled(ok)
+        for b in self.findChildren(QPushButton):
+            b.setEnabled(ok)
 
     def _apply(self):
         """いまの設定を、有効な出力セットの EQ として適用する（再起動が要る時は確認する）。"""
@@ -211,6 +233,7 @@ class EqTab(QWidget):
             return
         self._fill_presets(preset_id)
         self.win.apply_eq_to_active_set(preset_id)
+        self._update_active_label()
 
     def _clear(self):
         """このセットの EQ を外す。"""
@@ -235,7 +258,6 @@ class EqTab(QWidget):
         if not self.win.db.delete_eq_preset(preset_id):
             QMessageBox.warning(self, "AudioHub", t("eq_builtin_delete"))
             return
-        self._fill_presets()
         self.reload()
         self.win.sets_tab.reload()
         self.win.input_tab.reload()

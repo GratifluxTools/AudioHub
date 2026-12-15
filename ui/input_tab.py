@@ -33,6 +33,9 @@ class InputTab(QWidget):
         left.addWidget(btn_del)
 
         right = QVBoxLayout()
+        self.hint = QLabel(t("input_guide"))
+        self.hint.setWordWrap(True)
+        right.addWidget(self.hint)
         form = QFormLayout()
         self.source = QComboBox()
         self.dsp = QCheckBox(t("dsp_enable"))
@@ -179,6 +182,9 @@ class InputTab(QWidget):
         editable = [self.source, self.gain, self.highpass, self.ns, self.eq, self.monitor, self.latency]
         for w in editable:
             w.setEnabled(data is not None)
+        self.hint.setVisible(data is None)
+        self.monitor.setEnabled(data is not None and self.win.backend.supports_links)
+        self.monitor.setToolTip("" if self.win.backend.supports_links else t("unsupported_here"))
         # 処理（DSP）は対応した環境でだけ押せる（未対応の OS では無効のまま）
         self.dsp.setEnabled(data is not None and self.win.backend.supports_input_dsp)
         if data is None:
@@ -207,8 +213,9 @@ class InputTab(QWidget):
         self.mic_volume.setText(f"{self.mic_slider.value()}%")
         for w in (self.mic_slider, self.mic_mute):
             w.blockSignals(False)
-        self.mic_slider.setEnabled(device is not None)
-        self.mic_mute.setEnabled(device is not None)
+        ok = device is not None and self.win.backend.supports_input_volume
+        self.mic_slider.setEnabled(ok)
+        self.mic_mute.setEnabled(ok)
 
     def _collect(self) -> dict:
         return {"source_id": self.source.currentData() or "",

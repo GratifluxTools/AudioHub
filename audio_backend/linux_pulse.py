@@ -152,6 +152,11 @@ class LinuxPulseBackend(AudioBackend):
     name = "pulse"
     supports_links = True
     supports_streams = True
+    supports_device_volume = True
+    supports_balance = True
+    supports_input_volume = True
+    supports_set_default = True
+    supports_stream_move = True
 
     def __init__(self):
         self._channels = {}  # 機器名 -> チャンネル数（一覧の取得時に覚える）

@@ -99,6 +99,8 @@ class MainWindow(QMainWindow):
             self.tray.show()
         self.watcher = DeviceWatcher()
         self._poll_task = None
+        self._last_ids = None
+        self.tabs.currentChanged.connect(self._tab_changed)
         self.poll_timer = QTimer(self)
         self.poll_timer.timeout.connect(self._poll_tick)
         self.poll_timer.start(2000)
@@ -208,8 +210,23 @@ class MainWindow(QMainWindow):
         self._try(self.backend.set_default, device_id)
 
     def set_alias(self, device_id, text):
-        self._try(self.db.set_device_alias, device_id, text)
+        if self._try(self.db.set_device_alias, device_id, text):
+            self.refresh_names()
+
+    def refresh_names(self):
+        """カスタム名を、すべてのタブの表示に反映する。"""
         self.aliases = self.db.device_aliases()
+        self.output_tab.reload()
+        self.sets_tab.reload_devices()
+        self.input_tab.reload()
+        self.automation_tab.reload()
+        if self.tabs.currentWidget() is self.mixer_tab:
+            self.mixer_tab.reload()
+
+    def _tab_changed(self, index):
+        """ミキサーを開いた時に、アプリの一覧を最新にする。"""
+        if self.tabs.widget(index) is self.mixer_tab:
+            self.mixer_tab.reload()
 
     def toggle_output_mute(self):
         self._try(self.backend.toggle_default_output_mute, refresh=False)
@@ -260,7 +277,10 @@ class MainWindow(QMainWindow):
             return False
         if result["restarted"]:
             self._after_restart(include_output=False)  # 出力は適用の中で張り直し済み
-        self.notify(t("active_set", name=self.db.get_set(set_id)["name"]))
+        text = t("active_set", name=self.db.get_set(set_id)["name"])
+        if not result.get("default_switched", True):
+            text += "  " + t("set_default_unsupported")
+        self.notify(text)
         self.sets_tab.reload()
         return True
 
@@ -371,8 +391,8 @@ class MainWindow(QMainWindow):
         if self._poll_task is not None:
             if self._poll_task.isFinished():
                 task, self._poll_task = self._poll_task, None
-                if task.error is None and task.value is not None:
-                    self._on_devices_polled(*task.value)
+                if task.error is None:
+                    self._on_devices_polled(task.value)
             return
         if self.busy:
             return
@@ -380,10 +400,17 @@ class MainWindow(QMainWindow):
         self._poll_task.start()
 
     def _fetch_devices(self):
-        return self.backend.list_outputs(), self.backend.list_inputs()
+        """別スレッドで実行する。機器の ID だけを軽く比べ、変わった時だけ一覧と音量を読む。"""
+        ids = tuple(self.backend.device_ids())
+        if ids == self._last_ids:
+            return None
+        return ids, self.backend.list_outputs(), self.backend.list_inputs()
 
-    def _on_devices_polled(self, outputs, inputs):
-        ids = [d.device_id for d in outputs] + [d.device_id for d in inputs]
+    def _on_devices_polled(self, payload):
+        if payload is None:
+            return
+        ids, outputs, inputs = payload
+        self._last_ids = ids
         events = self.watcher.update(ids)
         if not events:
             return
@@ -424,6 +451,9 @@ def main() -> int:
     if config.restore_on_start:
         win.restore_session()
     code = app.exec()
+    win.poll_timer.stop()
+    if win._poll_task is not None:
+        win._poll_task.wait(3000)  # 監視の途中で終わらないように待つ
     win.hotkeys.stop()
     server.close()
     db.close()

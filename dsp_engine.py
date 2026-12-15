@@ -52,6 +52,17 @@ def auto_preamp(bands) -> float:
     return round(-boost, 1) or 0.0  # -0.0 を避ける
 
 
+def detect_mode(bands) -> str:
+    """バンドの並びから表示モードを決める。標準の 10／31 バンド配置なら、その表示に合わせる。"""
+    freqs = [b["freq"] for b in bands]
+    qs = {round(b["q"], 2) for b in bands}
+    if len(freqs) == 10 and all(abs(a - b) < 0.01 for a, b in zip(freqs, BAND_FREQS)) and qs == {round(DEFAULT_Q, 2)}:
+        return "10"
+    if len(freqs) == 31 and all(abs(a - b) < 0.01 for a, b in zip(freqs, BAND_FREQS_31)) and qs == {round(Q_31, 2)}:
+        return "31"
+    return "param"
+
+
 def resample_gains(bands, freqs) -> list:
     if not bands:
         return [0.0] * len(freqs)
